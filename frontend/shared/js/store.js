@@ -95,12 +95,18 @@ const Store = {
     const pending = (async () => {
       try {
         const url = AuthManager.getApiUrl(`/api/state/${collection}`);
-        const res = await fetch(url, {
-          method: 'PUT',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{"value":' + value + '}'
-        });
+        let res = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          res = await fetch(url, {
+            method: 'PUT',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"value":' + value + '}'
+          });
+          if (AuthManager.getSession()?.id !== owner || this._owner !== owner) return false;
+          if (res.ok || ![502, 503, 504].includes(res.status) || attempt === 1) break;
+          await new Promise(r => { const t = setTimeout(r, 1000); if (!t) Promise.resolve().then(r); });
+        }
         if (AuthManager.getSession()?.id !== owner || this._owner !== owner) return false;
         if (res.status === 401) AuthManager.clearSession();
         this._online = res.ok;
@@ -176,14 +182,28 @@ const Store = {
     const owner = typeof AuthManager !== 'undefined' ? AuthManager.getSession()?.id : null;
     if (!owner) throw new Error('Sign in to load your workspace.');
     const url = AuthManager.getApiUrl('/api/state');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
     let data;
-    try {
-      const res = await fetch(url, { credentials: 'include', signal: controller.signal });
-      if (!res.ok) throw new Error(`State fetch failed (${res.status})`);
-      data = await res.json();
-    } finally { clearTimeout(timeout); }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(url, { credentials: 'include', signal: controller.signal });
+        if (!res.ok) {
+          if ([502, 503, 504].includes(res.status) && attempt === 0) {
+            await new Promise(r => { const t = setTimeout(r, 1000); if (!t) Promise.resolve().then(r); });
+            continue;
+          }
+          throw new Error(`State fetch failed (${res.status})`);
+        }
+        if (typeof res.text === 'function') {
+          const raw = await res.text().catch(() => '');
+          data = raw ? JSON.parse(raw) : {};
+        } else {
+          data = await res.json();
+        }
+        break;
+      } finally { clearTimeout(timeout); }
+    }
     if (AuthManager.getSession()?.id !== owner) return false;
     if (data.lawyer?.id !== owner) throw new Error('Workspace account did not match the signed-in account.');
     if (this._owner !== owner) {

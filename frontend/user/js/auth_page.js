@@ -178,6 +178,7 @@ const UserAuthPage = {
           </div>
 
           ${AuthManager.googleButtonMarkup()}
+          <p style="font-size:0.76rem;color:var(--u-text-secondary);text-align:center;margin-top:8px">Sign in or create a new account automatically with your Google account.</p>
 
           <div class="u-auth-link">
             Don't have an account? <a onclick="Router.navigate('/register')">Create Account</a>
@@ -322,6 +323,7 @@ const UserAuthPage = {
           </div>
 
           ${AuthManager.googleButtonMarkup()}
+          <p style="font-size:0.76rem;color:var(--u-text-secondary);text-align:center;margin-top:8px">Sign in or create a new account automatically with your Google account.</p>
 
           <div class="u-auth-link">
             Already have an account? <a onclick="Router.navigate('/login')">Sign In</a>

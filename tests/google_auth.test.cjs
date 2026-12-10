@@ -110,3 +110,67 @@ test('a browser-decoded forged JWT cannot create a backend session', async () =>
   assert.ok(result.error);
   assert.equal(db.get().sessions.length, count);
 });
+
+test('local production-mode server allows Live Server CORS/cookies and validates Google popup bridge', () => {
+  const { spawnSync } = require('node:child_process');
+  const root = path.resolve(__dirname, '..');
+  const script = `
+    const assert = require('node:assert/strict');
+    const path = require('node:path');
+    process.env.NODE_ENV = 'production';
+    process.env.DB_DISABLED = 'true';
+    process.env.STATE_STORE = '';
+    process.env.JWT_SECRET = 'synthetic-local-prod-test-secret-with-32-chars';
+    process.env.ADMIN_PASSWORD = 'synthetic-admin-password';
+    process.env.BREVO_API_KEY = 'synthetic-brevo-key';
+    process.env.GOOGLE_CLIENT_ID = 'synthetic-client-id.apps.googleusercontent.com';
+    process.env.APP_BASE_URL = 'http://localhost:3000';
+    process.env.DATA_DIR = path.resolve('.tmp-test', 'google-local-prod-' + process.pid);
+    process.env.UPLOADS_DIR = path.join(process.env.DATA_DIR, 'uploads');
+    const envConfig = require('./backend/src/config/envConfig');
+    assert.equal(envConfig.cookie.secure, false);
+    const db = require('./backend/src/config/dbConfig');
+    const app = require('./backend/src/app');
+    (async () => {
+      await db.initialize();
+      const server = app.listen(0, '127.0.0.1');
+      await new Promise(r => server.once('listening', r));
+      const base = 'http://127.0.0.1:' + server.address().port;
+      try {
+        const cfg = await fetch(base + '/api/public-config', { headers: { Origin: 'http://127.0.0.1:5501' } });
+        assert.equal(cfg.status, 200);
+        assert.equal(cfg.headers.get('access-control-allow-origin'), 'http://127.0.0.1:5501');
+        assert.equal((await cfg.json()).googleClientId, 'synthetic-client-id.apps.googleusercontent.com');
+
+        const postAllowed = await fetch(base + '/api/auth/google', {
+          method: 'POST',
+          headers: { Origin: 'http://127.0.0.1:5501', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: 'invalid-jwt', role: 'user' })
+        });
+        assert.equal(postAllowed.status, 401);
+
+        const postBlocked = await fetch(base + '/api/auth/google', {
+          method: 'POST',
+          headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: 'invalid-jwt', role: 'user' })
+        });
+        assert.equal(postBlocked.status, 403);
+
+        const popupOk = await fetch(base + '/api/auth/google/popup?role=lawyer&opener=' + encodeURIComponent('http://127.0.0.1:5501') + '&nonce=abc12345');
+        assert.equal(popupOk.status, 200);
+        assert.equal(popupOk.headers.get('cross-origin-opener-policy'), 'unsafe-none');
+        const html = await popupOk.text();
+        assert.match(html, /Advocate Portal/);
+        assert.ok(html.includes('"http://127.0.0.1:5501"'));
+
+        const popupUntrusted = await fetch(base + '/api/auth/google/popup?role=user&opener=' + encodeURIComponent('https://evil.example') + '&nonce=abc12345');
+        const badHtml = await popupUntrusted.text();
+        assert.match(badHtml, /openerOrigin = ""/);
+      } finally {
+        await new Promise(r => server.close(r));
+      }
+    })().catch(e => { console.error(e); process.exitCode = 1; });
+  `;
+  const res = spawnSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8', timeout: 20000 });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+});

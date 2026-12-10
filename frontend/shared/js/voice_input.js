@@ -59,6 +59,8 @@ const VoiceInput = {
       }
       recognition.onstart = () => {
         if (!this.valid(session)) { if (this.current === session) this.stop(); else { try { recognition.abort(); } catch (_) {} } return; }
+        clearTimeout(session.startTimer);
+        this.paint(session,true);
         this.status(session,'Listening… Click the mic to stop.');
       };
       recognition.onresult = event => {
@@ -86,7 +88,12 @@ const VoiceInput = {
         if (event.error !== 'aborted') this.status(session,messages[event.error] || 'Voice typing stopped. Your text is kept; try again.',true);
       };
       recognition.onend = () => { if (this.current === session) this.finish(session); };
-      this.paint(session,true); this.status(session,'Starting microphone…');
+      this.status(session,'Allow microphone access if prompted. Tap the mic again to cancel.');
+      session.startTimer = setTimeout(() => {
+        if (this.current !== session) return;
+        this.stop();
+        this.status(session,'Voice typing did not start. Check microphone permissions or use keyboard dictation in the text box.',true);
+      },20000);
       if (typeof NyaySetuTTS !== 'undefined') NyaySetuTTS.stop();
       else window.speechSynthesis?.cancel();
       recognition.start();
@@ -95,6 +102,7 @@ const VoiceInput = {
   finish(session) {
     if (this.current !== session) return;
     this.current = null;
+    clearTimeout(session.startTimer);
     session.observer?.disconnect(); session.input.removeEventListener('input',session.edit);
     this.paint(session,false); this.status(session,'Voice typing stopped. Review your text before sending.');
   },

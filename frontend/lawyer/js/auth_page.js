@@ -100,7 +100,11 @@ const AuthPage = {
             </button>
           </form>
 
-          <p class="text-muted text-body-sm">Use your Nyay Setu password, or choose your Gmail account below.</p>
+          <div class="login-divider">
+            <span>OR</span>
+          </div>
+
+          <p class="text-muted text-body-sm" style="text-align:center;margin-bottom:10px">Sign in or create your advocate account instantly with Google.</p>
           ${AuthManager.googleButtonMarkup()}
 
           <div class="login-divider">

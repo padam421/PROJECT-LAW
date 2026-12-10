@@ -13,14 +13,24 @@ function fixture(){
  class Observer {constructor(fn){this.callback=fn;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
  const input=new Element('chat-input','Existing text');elements.set(input.id,input);
  for(const id of ['voice-mic-chat-input','voice-status-chat-input','voice-language-chat-input','app'])elements.set(id,new Element(id,id.startsWith('voice-language')?'hi':''));
- const context=vm.createContext({console,Map,Set,Event:class{constructor(type){this.type=type;}},MutationObserver:Observer,
+ const timers = new Set();
+ const context=vm.createContext({console,Map,Set,setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn),Event:class{constructor(type){this.type=type;}},MutationObserver:Observer,
   AuthManager:{getSession:()=>({id:owner})},AssistantThreads:{active:()=>({id:thread})},Utils:{showToast:message=>warnings.push(message)},
   window:{SpeechRecognition:Recognition,speechSynthesis:{cancel(){}},addEventListener:(name,fn)=>windowEvents.set(name,fn)},
   document:{getElementById:id=>elements.get(id)||null,createElement:()=>new Element(''),body:new Element('body'),addEventListener:(name,fn)=>documentEvents.set(name,fn)}});
  vm.runInContext(fs.readFileSync('frontend/shared/js/voice_input.js','utf8')+'\nthis.voice=VoiceInput;',context);
  const result=(r,...texts)=>r.onresult({resultIndex:Math.max(0,texts.length-1),results:texts.map(text=>Object.assign([{transcript:text}],{isFinal:true}))});
- return {voice:context.voice,context,elements,input,recognitions,observers,windowEvents,documentEvents,warnings,Element,result,owner:v=>owner=v,thread:v=>thread=v};
+ return {voice:context.voice,context,elements,input,recognitions,observers,windowEvents,documentEvents,warnings,timers,Element,result,owner:v=>owner=v,thread:v=>thread=v};
 }
+
+test('a microphone that never starts can be retried and cannot write late results',()=>{
+ const f=fixture();f.voice.start('chat-input');
+ const first=f.recognitions[0];[...f.timers][0]();
+ assert.equal(first.aborted,true);assert.equal(f.voice.current,null);
+ f.result(first,'late');assert.equal(f.input.value,'Existing text');
+ f.voice.start('chat-input');f.recognitions[1].onstart();
+ assert.equal(f.timers.size,0);
+});
 
 test('voice typing preserves existing text and earlier final results without duplicating interim updates',()=>{
  const f=fixture(),saved=[];f.input.addEventListener('input',()=>saved.push(f.input.value));
@@ -80,6 +90,7 @@ test('the existing user-chat mic keeps its language selector and attachment prev
  const f=fixture();f.elements.delete('voice-status-chat-input');const parent=new f.Element('chat-status-container');parent.children.push({id:'chat-attachment-bar'});f.elements.set(parent.id,parent);
  const button=new f.Element('chat-mic-btn');f.elements.set(button.id,button);f.elements.set('chat-lang-select',new f.Element('chat-lang-select','en'));
  f.voice.toggle('chat-input',{buttonId:'chat-mic-btn',languageId:'chat-lang-select',statusContainerId:'chat-status-container'});
+ assert.notEqual(button.attributes.get('aria-pressed'),'true');f.recognitions[0].onstart();
  assert.equal(f.recognitions[0].lang,'en-IN');assert.equal(parent.children[0].id,'chat-attachment-bar');assert.equal(parent.children.length,2);assert.equal(button.attributes.get('aria-pressed'),'true');
 });
 

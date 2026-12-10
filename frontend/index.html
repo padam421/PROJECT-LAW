@@ -452,6 +452,14 @@
       // Check if user or lawyer is already logged in and show resume banner
       document.addEventListener('DOMContentLoaded', () => {
         try {
+          const warmUrl = (window.location.port !== '3000' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'))
+            ? `${window.location.protocol}//${window.location.hostname}:3000/api/health`
+            : '/api/health';
+          if (typeof fetch === 'function' && window.location.protocol !== 'file:') {
+            fetch(warmUrl, { credentials: 'include' }).catch(() => {});
+          }
+        } catch (_) {}
+        try {
           const userRaw = localStorage.getItem('lc_user_store');
           const lawyerSessionRaw = localStorage.getItem('lc_session');
           const banner = document.getElementById('session-banner');

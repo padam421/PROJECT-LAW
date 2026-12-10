@@ -9,7 +9,7 @@ const VirtualCourtSimulator = {
   _actorRigs: {},
   _guided: true,
   _autoCamera: true,
-  _quality: 'hd',
+  _quality: 'auto',
   _timeline: [],
   _timelineIndex: 0,
   _interactions: {},
@@ -670,9 +670,33 @@ const VirtualCourtSimulator = {
   toggleVoice() {
     this._voiceEnabled = !this._voiceEnabled;
     const button = document.getElementById('v3-voice-btn');
-    if (button) { button.setAttribute('aria-pressed', String(this._voiceEnabled)); button.querySelector('span:last-child').textContent = this._voiceEnabled ? 'Voice on' : 'Voice off'; }
+    if (button) { button.setAttribute('aria-pressed', String(this._voiceEnabled)); button.querySelector('span:last-child').textContent = this._voiceEnabled ? 'Narration on' : 'Narration off'; }
     if (this._isPlaying && !this._isPaused && this._ready) {
       clearTimeout(this._stepTimeout); this._resumeCurrentStep();
+    }
+  },
+
+  async checkMicrophone(button) {
+    const hint = document.getElementById('v3-voice-hint');
+    if (!hint || button.disabled) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      hint.textContent = 'Microphone access is unavailable. Open this page directly in an HTTPS browser tab.';
+      return;
+    }
+    button.disabled = true;
+    hint.textContent = 'Allow microphone access if your browser asks.';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      stream.getTracks().forEach(track => track.stop());
+      hint.textContent = window.SpeechRecognition || window.webkitSpeechRecognition
+        ? 'Microphone detected. Select the mic beside your answer or question when it is your turn.'
+        : 'Microphone detected. Use keyboard dictation in the answer box or open this link in Chrome for voice typing.';
+    } catch (error) {
+      hint.textContent = error.name === 'NotAllowedError'
+        ? 'Allow microphone access in this site’s browser settings, then select Check mic again.'
+        : 'Could not open the microphone. Check the selected input device and try again.';
+    } finally {
+      button.disabled = false;
     }
   },
 
@@ -716,7 +740,7 @@ const VirtualCourtSimulator = {
           </div>
           <div class="v3-room-context"><div><span class="v3-practice-tag">PRACTICE ROOM</span><strong>${c.label}</strong></div><button class="v3-control-btn v3-mobile-tools" id="v3-mobile-tools" aria-expanded="false" onclick="VirtualCourtSimulator.toggleMobileTools()">More controls</button><span class="v3-hud-status paused" id="v3-status"><span class="material-symbols-rounded" id="v3-status-icon">pause_circle</span><span id="v3-status-text">READY</span></span></div>
           <div class="v3-toolbar"><div class="v3-camera-controls" id="v3-cams" role="group" aria-label="Camera views">${Object.entries(c.cameras).map(([id, cam]) => `<button class="v3-cam-btn ${id === (saved?.camera || 'WIDE') ? 'active' : ''}" id="v3-cam-${cameraIds[id]}" onclick="VirtualCourtSimulator.setCamera('${id}', true)" aria-pressed="${id === (saved?.camera || 'WIDE')}">${cam.label}</button>`).join('')}</div>
-            <div class="v3-playback-controls"><button class="v3-control-btn" id="v3-pause-btn" disabled onclick="VirtualCourtSimulator.togglePause()"><span class="material-symbols-rounded" id="v3-pause-icon">play_arrow</span><span id="v3-pause-text">Begin hearing</span></button><button class="v3-control-btn" onclick="VirtualCourtSimulator.restartHearing()" title="Restart this court's hearing" aria-label="Restart hearing"><span class="material-symbols-rounded">replay</span></button><button class="v3-control-btn" id="v3-voice-btn" aria-pressed="${this._voiceEnabled}" onclick="VirtualCourtSimulator.toggleVoice()"><span class="material-symbols-rounded">volume_up</span><span>Voice ${this._voiceEnabled ? 'on' : 'off'}</span></button></div>
+            <div class="v3-playback-controls"><button class="v3-control-btn" id="v3-pause-btn" disabled onclick="VirtualCourtSimulator.togglePause()"><span class="material-symbols-rounded" id="v3-pause-icon">play_arrow</span><span id="v3-pause-text">Begin hearing</span></button><button class="v3-control-btn" onclick="VirtualCourtSimulator.restartHearing()" title="Restart this court's hearing" aria-label="Restart hearing"><span class="material-symbols-rounded">replay</span></button><button class="v3-control-btn" id="v3-mic-check" onclick="VirtualCourtSimulator.checkMicrophone(this)"><span class="material-symbols-rounded">mic</span><span>Check mic</span></button><button class="v3-control-btn" id="v3-voice-btn" aria-pressed="${this._voiceEnabled}" onclick="VirtualCourtSimulator.toggleVoice()"><span class="material-symbols-rounded">volume_up</span><span>Narration ${this._voiceEnabled ? 'on' : 'off'}</span></button></div>
           </div>
           <div class="v3-direction-controls">
             <button class="v3-control-btn" id="v3-auto-camera" aria-pressed="${this._autoCamera}" onclick="VirtualCourtSimulator.toggleAutoCamera()">Auto camera</button>
@@ -990,10 +1014,11 @@ const VirtualCourtSimulator = {
   _animate() {
     if (!this._isPlaying || !this._renderer) return;
     this._animationFrameId = requestAnimationFrame(this._animate.bind(this));
-    const delta = Math.min(this._clock.getDelta(), 0.05);
+    const elapsed = this._clock.getDelta();
+    const delta = Math.min(elapsed, 0.05);
     Object.values(this._actorRigs).forEach(rig => rig.forEach(({bone,rest}) => bone.quaternion.copy(rest)));
     Object.values(this._mixers).forEach(mixer => mixer.update(this._isPaused ? 0 : delta));
-    if (this._ready && !this._isPaused) { this._motionTime += delta; this._stageElapsed += delta; }
+    if (this._ready && !this._isPaused) { this._motionTime += delta; this._stageElapsed += elapsed; }
     this._updateStageMotion();
     const blend = this._reducedMotion ? 1 : 1 - Math.exp(-delta * 4);
     this._camera.position.lerp(this._cameraPos, blend);
@@ -1412,7 +1437,7 @@ const VirtualCourtSimulator = {
     if (!window.speechSynthesis || !this._findVoice(this._activeSpeakerId, language)) {
       // Only built-in public prompts may use the external speech proxy. Never send case text.
       const fixedPrompt = this._activeStage?.kind === 'practice'
-        && Object.values(CourtroomDirector.cues).some(values => values.includes(text));
+        && CourtroomDirector.cues[language.split('-')[0]]?.includes(text);
       if (fixedPrompt) { this._speakPracticePrompt(text, language, current, onEnd); return; }
       const hint=document.getElementById('v3-voice-hint');
       if(hint)hint.textContent='A matching browser voice is needed for this case language. Case text stays in the browser; captions continue.';
@@ -1467,8 +1492,15 @@ const VirtualCourtSimulator = {
         utterance.lang = lang;
       }
 
+      let settled = false;
+      const settle = () => {
+        if (settled || !current()) return false;
+        settled = true;
+        clearTimeout(this._stepTimeout);
+        return true;
+      };
       utterance.onend = () => {
-        if (!current()) return;
+        if (!settle()) return;
         segIndex++;
         if (segIndex < totalSegs) {
           // Dramatic courtroom micro-pause before an important statutory section or precedent
@@ -1479,14 +1511,21 @@ const VirtualCourtSimulator = {
         }
       };
 
-      utterance.onerror = (e) => {
-        if (!current()) return;
+      const useCaptions = () => {
+        if (!settle()) return;
+        window.speechSynthesis.cancel();
         const hint = document.getElementById('v3-voice-hint');
         if (hint) hint.textContent = 'Speech is unavailable in this browser. Captions will continue; use Pause to read at your pace.';
-        this._stepTimeout = setTimeout(onEnd, Math.max(3500, Math.min(14000, text.length * 48)));
+        this._stepTimeout = setTimeout(onEnd, Math.max(3500, Math.min(14000, seg.text.length * 48)));
       };
-
-      window.speechSynthesis.speak(utterance);
+      utterance.onerror = useCaptions;
+      this._stepTimeout = setTimeout(useCaptions, 4000);
+      utterance.onstart = () => {
+        if (settled || !current()) return;
+        clearTimeout(this._stepTimeout);
+        this._stepTimeout = setTimeout(useCaptions, Math.max(6000, seg.text.length * 120 / utterance.rate + 3000));
+      };
+      try { window.speechSynthesis.speak(utterance); } catch (_) { useCaptions(); }
     };
 
     speakNextSegment();
@@ -1509,9 +1548,9 @@ const VirtualCourtSimulator = {
       const host=window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1'
         ? 'http://'+window.location.hostname+':5000' : window.location.origin;
       const response=await fetch(host+'/api/ai/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,language:locale}),signal:controller.signal});
-      clearTimeout(this._audioTimeout);
       if(!response.ok||!response.headers.get('content-type')?.includes('audio/'))throw new Error('Practice speech unavailable');
       const blob=await response.blob(); if(!current())return;
+      clearTimeout(this._audioTimeout);
       const url=URL.createObjectURL(blob); this._audioObjectUrl=url;
       const audio=new Audio(url); this._streamAudio=audio;
       audio.playbackRate = this._activeSpeakerId?.startsWith('JUDGE') ? 0.96 : 1;

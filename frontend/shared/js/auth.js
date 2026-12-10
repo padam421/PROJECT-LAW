@@ -148,19 +148,48 @@ const AuthManager = {
     return ['user', 'lawyer', 'admin'].includes(role);
   },
 
+  async _readJsonSafe(response) {
+    if (!response) return {};
+    if (typeof response.text === 'function') {
+      const raw = await response.text().catch(() => '');
+      if (!raw || !raw.trim()) return {};
+      try { return JSON.parse(raw); } catch (_) { return {}; }
+    }
+    if (typeof response.json === 'function') {
+      return await response.json().catch(() => ({}));
+    }
+    return {};
+  },
+
+  _backendWarmPromise: null,
+  warmBackend() {
+    if (this._backendWarmPromise || typeof fetch !== 'function') return this._backendWarmPromise || Promise.resolve();
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(70000) : undefined;
+    this._backendWarmPromise = fetch(this.getApiUrl('/api/health'), { credentials: 'include', signal }).catch(() => {});
+    return this._backendWarmPromise;
+  },
+
   async refreshSession() {
     const previousOwner = this.getSession()?.id;
     const previousSessionId = this.getSession()?.sessionId;
-    const response = await fetch(this.getApiUrl('/api/auth/session'), {
-      credentials: 'include', signal: AbortSignal.timeout(90000)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (this.getSession()?.sessionId !== previousSessionId) return this.getSession();
-    if (response.status === 401 || response.status === 403) {
-      this.clearSession();
-      return null;
+    let response = null;
+    let data = {};
+    for (let attempt = 0; attempt < 3; attempt++) {
+      response = await fetch(this.getApiUrl('/api/auth/session'), {
+        credentials: 'include', signal: AbortSignal.timeout(90000)
+      });
+      if (this.getSession()?.sessionId !== previousSessionId) return this.getSession();
+      data = await this._readJsonSafe(response);
+      if (this.getSession()?.sessionId !== previousSessionId) return this.getSession();
+      if (response.status === 401 || response.status === 403) {
+        this.clearSession();
+        return null;
+      }
+      if (response.ok || ![502, 503, 504].includes(response.status) || attempt === 2) break;
+      await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 1500 : 3000));
+      if (this.getSession()?.sessionId !== previousSessionId) return this.getSession();
     }
-    if (!response.ok || !data.user?.id || !data.sessionId) {
+    if (!response?.ok || !data.user?.id || !data.sessionId) {
       throw new Error('Could not confirm your server session. Your saved work is retained; reload and retry.');
     }
     // The HttpOnly cookie identifies the account. A cached local role is never authoritative.
@@ -178,7 +207,7 @@ const AuthManager = {
   GOOGLE_CLIENT_ID: '508760219507-8pn77gjn77ifanpno18tcaoa3qt7klv0.apps.googleusercontent.com',
 
   googleButtonMarkup() {
-    return '<div id="google-signin" style="display:flex;justify-content:center;min-height:44px;max-width:100%"><span role="status">Loading Google sign-in…</span></div>';
+    return '<div id="google-signin" style="display:flex;justify-content:center;align-items:center;min-height:44px;width:100%;max-width:100%"><span role="status" style="font-size:0.85rem;color:#6b7280">Loading Google sign-in…</span></div>';
   },
 
   async enterLogin() {
@@ -191,30 +220,190 @@ const AuthManager = {
     } catch (_) { /* A connection failure does not remove saved account state. */ }
   },
 
+  _needsLocalPopupBridge() {
+    const proto = window.location?.protocol || '';
+    const host = window.location?.hostname || '';
+    const port = String(window.location?.port || '');
+    if (!host && proto !== 'file:') return false; // synthetic/unit-test VM contexts
+    if (proto === 'https:') return false;
+    if (host === 'localhost' && (port === '3000' || port === '5500')) return false;
+    if (host === '127.0.0.1' && port === '5500') return false;
+    return host === 'localhost' || host === '127.0.0.1' || proto === 'file:';
+  },
+
+  _getGoogleBridgeOrigin() {
+    return 'http://localhost:3000';
+  },
+
+  async _fetchGoogleClientId() {
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(this.getApiUrl('/api/public-config'), { signal: AbortSignal.timeout(35000) });
+        if (response.ok) {
+          const { googleClientId } = await this._readJsonSafe(response);
+          if (!googleClientId) throw new Error('Google sign-in is not configured');
+          return googleClientId;
+        }
+        lastError = new Error('Sign-in configuration unavailable');
+      } catch (err) {
+        if (err && err.message === 'Google sign-in is not configured') throw err;
+        lastError = err;
+      }
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 800));
+    }
+    if (this.GOOGLE_CLIENT_ID) return this.GOOGLE_CLIENT_ID;
+    throw lastError || new Error('Sign-in configuration unavailable');
+  },
+
+  _ensureGoogleGsiScript() {
+    return new Promise((resolve, reject) => {
+      if (window.google?.accounts?.id) { resolve(); return; }
+      if (typeof document.querySelector !== 'function') { reject(new Error('Google unavailable')); return; }
+
+      let script = document.querySelector('script[src^="https://accounts.google.com/gsi/client"]');
+      if (script && (script.dataset?.gsiFailed === '1' || script.dataset?.gsiLoaded === '1')) {
+        script.remove();
+        script = null;
+      }
+      if (!script && typeof document.createElement === 'function' && document.head) {
+        script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      if (!script) { reject(new Error('Google could not load')); return; }
+
+      const finish = (error) => {
+        clearTimeout(timer);
+        clearInterval(poller);
+        script.removeEventListener('load', loaded);
+        script.removeEventListener('error', failed);
+        if (error) reject(error); else resolve();
+      };
+      const loaded = () => {
+        if (script.dataset) script.dataset.gsiLoaded = '1';
+        finish(window.google?.accounts?.id ? null : new Error('Google unavailable'));
+      };
+      const failed = () => {
+        if (script.dataset) script.dataset.gsiFailed = '1';
+        finish(new Error('Google could not load'));
+      };
+      const timer = setTimeout(failed, 15000);
+      const poller = setInterval(() => {
+        if (window.google?.accounts?.id) finish(null);
+      }, 150);
+      script.addEventListener('load', loaded, { once: true });
+      script.addEventListener('error', failed, { once: true });
+    });
+  },
+
+  openGooglePopupBridge(role = (this.portalRole() === 'lawyer' ? 'lawyer' : 'user')) {
+    const bridgeOrigin = this._getGoogleBridgeOrigin();
+    const nonce = 'nyay_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const opener = window.location.origin && window.location.origin !== 'null' ? window.location.origin : bridgeOrigin;
+    const popupUrl = `${bridgeOrigin}/api/auth/google/popup?role=${encodeURIComponent(role)}&opener=${encodeURIComponent(opener)}&nonce=${encodeURIComponent(nonce)}`;
+    const left = Math.max(0, Math.round((window.screen.width - 480) / 2));
+    const top = Math.max(0, Math.round((window.screen.height - 620) / 2));
+    const popup = window.open(
+      popupUrl,
+      'nyay_google_signin',
+      `width=480,height=620,left=${left},top=${top},menubar=no,toolbar=no,status=no,resizable=yes,scrollbars=yes`
+    );
+    if (!popup || popup.closed) {
+      if (typeof Utils !== 'undefined') {
+        Utils.showToast('Popup blocked by browser. Allow popups or sign in via localhost:3000.', 'warning', 6000);
+      }
+      return;
+    }
+
+    if (this._googleBridgeCleanup) {
+      this._googleBridgeCleanup();
+    }
+
+    let closedTimer = null;
+    const onMessage = (event) => {
+      if (event.origin !== bridgeOrigin) return;
+      const data = event.data;
+      if (!data || data.type !== 'nyay_google_credential' || data.nonce !== nonce || !data.credential) return;
+      cleanup();
+      this.handleGoogleSignIn({ credential: data.credential }, role);
+    };
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      if (closedTimer) clearInterval(closedTimer);
+      this._googleBridgeCleanup = null;
+    };
+    this._googleBridgeCleanup = cleanup;
+    window.addEventListener('message', onMessage);
+    closedTimer = setInterval(() => {
+      try {
+        if (popup.closed) cleanup();
+      } catch (_) {
+        cleanup();
+      }
+    }, 500);
+  },
+
+  _renderBridgeGoogleButton(host) {
+    const width = Math.max(220, Math.min(400, Math.floor(host.getBoundingClientRect().width) || 340));
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nyay-google-btn';
+    btn.style.cssText = [
+      `width:${width}px`,
+      'max-width:100%',
+      'height:42px',
+      'border-radius:9999px',
+      'border:1px solid #dadce0',
+      'background:#ffffff',
+      'color:#3c4043',
+      'font-family:"Google Sans",Inter,Roboto,Arial,sans-serif',
+      'font-size:14px',
+      'font-weight:500',
+      'display:inline-flex',
+      'align-items:center',
+      'justify-content:center',
+      'gap:10px',
+      'cursor:pointer',
+      'padding:0 16px',
+      'box-shadow:0 1px 2px rgba(60,64,67,0.08)',
+      'transition:background-color 0.15s,border-color 0.15s,box-shadow 0.15s'
+    ].join(';');
+    btn.innerHTML =
+      '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">' +
+      '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+      '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+      '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+      '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>' +
+      '</svg><span>Continue with Google</span>';
+    btn.addEventListener('mouseenter', () => {
+      btn.style.backgroundColor = '#f8faff';
+      btn.style.borderColor = '#d2e3fc';
+      btn.style.boxShadow = '0 1px 3px rgba(60,64,67,0.16)';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.backgroundColor = '#ffffff';
+      btn.style.borderColor = '#dadce0';
+      btn.style.boxShadow = '0 1px 2px rgba(60,64,67,0.08)';
+    });
+    btn.addEventListener('click', () => {
+      this.openGooglePopupBridge(this.portalRole() === 'lawyer' ? 'lawyer' : 'user');
+    });
+    host.replaceChildren(btn);
+  },
+
   async prepareGoogleSignIn() {
     if (!this._googleReady) this._googleReady = (async () => {
-      const [response] = await Promise.all([
-        fetch(this.getApiUrl('/api/public-config'), { signal: AbortSignal.timeout(90000) }),
-        new Promise((resolve, reject) => {
-          if (window.google?.accounts?.id) { resolve(); return; }
-          const script = document.querySelector('script[src^="https://accounts.google.com/gsi/client"]');
-          const finish = (error) => {
-            clearTimeout(timer);
-            script?.removeEventListener('load', loaded);
-            script?.removeEventListener('error', failed);
-            if (error) reject(error); else resolve();
-          };
-          const loaded = () => finish(window.google?.accounts?.id ? null : new Error('Google unavailable'));
-          const failed = () => finish(new Error('Google could not load'));
-          const timer = setTimeout(failed, 15000);
-          if (!script) { failed(); return; }
-          script.addEventListener('load', loaded, { once: true });
-          script.addEventListener('error', failed, { once: true });
-        })
+      if (this._needsLocalPopupBridge()) {
+        await this._fetchGoogleClientId();
+        return;
+      }
+      const [googleClientId] = await Promise.all([
+        this._fetchGoogleClientId(),
+        this._ensureGoogleGsiScript()
       ]);
-      if (!response.ok) throw new Error('Sign-in configuration unavailable');
-      const { googleClientId } = await response.json();
-      if (!googleClientId) throw new Error('Google sign-in is not configured');
       window.google.accounts.id.initialize({
         client_id: googleClientId, ux_mode: 'popup', auto_select: false,
         button_auto_select: false, use_fedcm_for_button: false,
@@ -231,6 +420,10 @@ const AuthManager = {
     try {
       await this.prepareGoogleSignIn();
       if (!host.isConnected || document.getElementById('google-signin') !== host) return;
+      if (this._needsLocalPopupBridge()) {
+        this._renderBridgeGoogleButton(host);
+        return;
+      }
       host.replaceChildren();
       window.google.accounts.id.renderButton(host, {
         type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
@@ -238,8 +431,11 @@ const AuthManager = {
       });
     } catch (_) {
       if (!host.isConnected || document.getElementById('google-signin') !== host) return;
-      host.innerHTML = '<div role="status">Google could not load. Check your connection. ' +
-        '<button type="button" onclick="AuthManager.mountGoogleSignIn()">Retry Google sign-in</button></div>';
+      host.innerHTML =
+        '<div role="status" style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 14px;border:1px solid #e5e7eb;border-radius:12px;background:#f9fafb;font-size:0.84rem;color:#4b5563;width:100%">' +
+        '<span>Google sign-in could not load. Check your connection.</span>' +
+        '<button type="button" onclick="AuthManager.mountGoogleSignIn()" style="padding:6px 14px;border-radius:9999px;border:1px solid #d1d5db;background:#fff;color:#1a2744;font-weight:600;font-size:0.82rem;cursor:pointer">Retry Google sign-in</button>' +
+        '</div>';
     }
   },
 
@@ -255,20 +451,37 @@ const AuthManager = {
   },
 
   async authRequest(endpoint, payload, headers = {}) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000);
-    try {
-      const response = await fetch(this.getApiUrl(endpoint), {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(payload), signal: controller.signal
-      });
-      const data = await response.json();
-      if (data.reason === 'email_delivery_failed' || /535[ -]|BadCredentials|Username and Password not accepted/i.test(data.error || '')) {
-        data.error = 'The email service could not send the verification code. Retry later, or use Continue with Google.';
-      }
-      return { response, data };
-    } finally { clearTimeout(timeout); }
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 90000);
+      try {
+        const response = await fetch(this.getApiUrl(endpoint), {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(payload), signal: controller.signal
+        });
+        const data = await this._readJsonSafe(response);
+        if ([502, 503, 504].includes(response.status) && !data.error) {
+          if (attempt < maxAttempts - 1) {
+            await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 1500 : 3000));
+            continue;
+          }
+          data.error = 'The server is waking up after inactivity. Please retry in a few seconds.';
+        }
+        if (data.reason === 'email_delivery_failed' || /535[ -]|BadCredentials|Username and Password not accepted/i.test(data.error || '')) {
+          data.error = 'The email service could not send the verification code. Retry later, or use Continue with Google.';
+        }
+        return { response, data };
+      } catch (err) {
+        const isNet = err && (err.name === 'TypeError' || /failed to fetch|load failed|networkerror/i.test(err.message || ''));
+        if (isNet && attempt < maxAttempts - 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+          await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 1200 : 2500));
+          continue;
+        }
+        throw err;
+      } finally { clearTimeout(timeout); }
+    }
   },
 
   async startLawyerDemo() {
@@ -288,12 +501,27 @@ const AuthManager = {
      GOOGLE OAUTH 2.0 HANDLER
      -------------------------------------------------------- */
   async handleGoogleSignIn(googleResponse, role = 'user') {
+    if (this._googleInFlight) return { success: false, error: 'Google sign-in is already in progress.' };
+    this._googleInFlight = true;
     try {
       if (!googleResponse || !googleResponse.credential) {
         return { success: false, error: 'Google authentication failed.' };
       }
 
-      const { response, data } = await this.authRequest('/api/auth/google', { credential: googleResponse.credential, role });
+      if (typeof Utils !== 'undefined') Utils.showToast('Signing in with Google…', 'info', 2500);
+
+      let result;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await this.authRequest('/api/auth/google', { credential: googleResponse.credential, role }, { 'X-LC-Device': this.getDeviceId() });
+          if (result.response.status < 500) break;
+        } catch (err) {
+          if (attempt === 1) throw err;
+        }
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+
+      const { response, data } = result;
       if (!response.ok || !data.user) {
         Utils.showToast(data.error || 'Google sign-in failed.', 'error');
         return { success: false, error: data.error || 'Google sign-in failed.' };
@@ -305,6 +533,9 @@ const AuthManager = {
       Utils.showToast(`Signed in as ${this.displayName(user)}.`, 'success');
 
       if (role === 'lawyer' || window.location.href.includes('/lawyer/')) {
+        if (typeof ApiClient !== 'undefined' && typeof ApiClient.startReminderEngine === 'function') {
+          ApiClient.startReminderEngine();
+        }
         Router.navigate('/dashboard');
       } else {
         Router.navigate('/home');
@@ -314,6 +545,8 @@ const AuthManager = {
     } catch (err) {
       Utils.showToast('Google sign-in could not reach the server. Use email and password or retry.', 'error');
       return { success: false, error: 'Failed to process Google sign-in credentials.' };
+    } finally {
+      this._googleInFlight = false;
     }
   },
 
@@ -422,7 +655,7 @@ const AuthManager = {
         body: JSON.stringify(payload),
         signal: controller.signal
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await this._readJsonSafe(res);
 
       if (!res.ok) {
         return {
@@ -543,7 +776,7 @@ const AuthManager = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await this._readJsonSafe(res);
       if (!res.ok) {
         return { sent: false, message: data.error || 'Could not send the reset email. Please try again shortly.' };
       }
@@ -560,7 +793,7 @@ const AuthManager = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, newPassword })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await this._readJsonSafe(res);
       if (!res.ok) return { success: false, error: data.error || 'Reset failed.' };
       this.clearSession();
       if (typeof Store !== 'undefined') Store.resetLocal();
@@ -615,7 +848,7 @@ const AuthManager = {
       const res = await fetch(this.getApiUrl('/api/auth/devices'), { credentials: 'include' });
       if (this.handle401(res)) return [];
       if (!res.ok) return [];
-      const data = await res.json();
+      const data = await this._readJsonSafe(res);
       return data.devices || [];
     } catch {
       return [];
@@ -660,7 +893,7 @@ const AuthManager = {
     try {
       const res = await fetch(this.getApiUrl('/api/auth/activity'), { credentials: 'include' });
       if (!res.ok) return [];
-      const data = await res.json();
+      const data = await this._readJsonSafe(res);
       return data.activity || [];
     } catch {
       return [];
@@ -671,7 +904,7 @@ const AuthManager = {
     try {
       const res = await fetch(this.getApiUrl('/api/auth/sessions'), { credentials: 'include' });
       if (!res.ok) return [];
-      const data = await res.json();
+      const data = await this._readJsonSafe(res);
       return data.sessions || [];
     } catch {
       return [];
@@ -689,7 +922,7 @@ const AuthManager = {
   async reportUnrecognizedLogin() {
     try {
       const res = await fetch(this.getApiUrl('/api/auth/incident/unrecognized-login'), { method: 'POST', credentials: 'include' });
-      const data = await res.json();
+      const data = await this._readJsonSafe(res);
       this.clearSession();
       if (typeof Store !== 'undefined') Store.resetLocal();
       return { ok: res.ok, message: data.message || 'All sessions were terminated for your safety.' };
@@ -708,7 +941,7 @@ const AuthManager = {
         body: JSON.stringify({ currentPassword, newPassword })
       });
       if (ApiClient.handleAuthFailure && ApiClient.handleAuthFailure(res)) return { success: false, error: 'Your session ended.' };
-      const data = await res.json();
+      const data = await this._readJsonSafe(res);
       if (!res.ok) return { success: false, error: data.error };
       return { success: true, revokedSessions: data.revokedSessions };
     } catch {

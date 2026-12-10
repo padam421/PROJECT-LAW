@@ -26,6 +26,19 @@ function fixture(path = '/frontend/lawyer/index.html') {
     reply: data => { reply = data; } };
 }
 
+test('the court deep link returns to the hearing after sign-in', async () => {
+  const f = fixture('/frontend/user/index.html');
+  f.router.register('/court/simulate', () => '', {requiresAuth:true});
+  f.router.register('/home', () => '', {requiresAuth:true});
+  f.reply({status:401});
+  await f.router.navigate('/court/simulate');
+  assert.equal(f.context.window.location.hash, '#/login?next=court');
+  f.reply({status:200,user:{id:'user',role:'user'},sessionId:'active'});
+  await f.router.navigate('/home');
+  await f.router.navigate('/home');
+  assert.deepEqual(f.rendered, ['/login','/court/simulate','/home']);
+});
+
 test('the lawyer portal checks the cookie account instead of a stale locally cached lawyer role', async () => {
   const f = fixture();
   f.auth.setSession({ id: 'cached', role: 'lawyer' }, 'cached-session');

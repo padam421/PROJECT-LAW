@@ -165,11 +165,34 @@ const UserApiClient = {
     return endpoint;
   },
 
+  async _readJsonSafe(res) {
+    if (!res) return {};
+    if (typeof res.text === 'function') {
+      const raw = await res.text().catch(() => '');
+      if (!raw || !raw.trim()) return {};
+      try { return JSON.parse(raw); } catch (_) { return {}; }
+    }
+    if (typeof res.json === 'function') return await res.json().catch(() => ({}));
+    return {};
+  },
+
+  async _fetchWithColdRetry(url, options = {}) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, options);
+        if (res.ok || ![502, 503, 504].includes(res.status) || attempt === 1) return res;
+      } catch (err) {
+        if (attempt === 1) throw err;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  },
+
   async searchLawyers(filters = {}) {
     try {
-      const res = await fetch(this.getUrl('/api/lawyers'));
-      if (res.ok) {
-        const data = await res.json();
+      const res = await this._fetchWithColdRetry(this.getUrl('/api/lawyers'));
+      if (res && res.ok) {
+        const data = await this._readJsonSafe(res);
         if (Array.isArray(data.lawyers) && data.lawyers.length > 0) {
           return data.lawyers;
         }
@@ -385,9 +408,9 @@ const UserApiClient = {
 
   async getLawyerById(id) {
     try {
-      const res = await fetch(this.getUrl(`/api/lawyers/${id}`));
-      if (res.ok) {
-        const data = await res.json();
+      const res = await this._fetchWithColdRetry(this.getUrl(`/api/lawyers/${id}`));
+      if (res && res.ok) {
+        const data = await this._readJsonSafe(res);
         if (data.lawyer) return data.lawyer;
       }
     } catch (_) {}
@@ -397,14 +420,14 @@ const UserApiClient = {
 
   async bookConsultation(payload) {
     try {
-      const res = await fetch(this.getUrl('/api/consultations/book'), {
+      const res = await this._fetchWithColdRetry(this.getUrl('/api/consultations/book'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (res && res.ok) {
+        const data = await this._readJsonSafe(res);
         return data.consultation;
       }
     } catch (e) {
@@ -429,11 +452,11 @@ const UserApiClient = {
 
   async fetchNotifications() {
     try {
-      const res = await fetch(this.getUrl('/api/notifications'), {
+      const res = await this._fetchWithColdRetry(this.getUrl('/api/notifications'), {
         credentials: 'include',
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (res && res.ok) {
+        const data = await this._readJsonSafe(res);
         return data.notifications || [];
       }
     } catch (_) {}
@@ -442,11 +465,11 @@ const UserApiClient = {
 
   async fetchUserConsultations() {
     try {
-      const res = await fetch(this.getUrl('/api/consultations/user'), {
+      const res = await this._fetchWithColdRetry(this.getUrl('/api/consultations/user'), {
         credentials: 'include',
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (res && res.ok) {
+        const data = await this._readJsonSafe(res);
         return data.consultations || [];
       }
     } catch (_) {}
@@ -461,8 +484,9 @@ const UserApiClient = {
   ) {
     try {
       const url = this.getUrl('/api/ai/chat');
-      const resp = await fetch(url, {
+      const resp = await this._fetchWithColdRetry(url, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: message,
@@ -472,7 +496,10 @@ const UserApiClient = {
           chatHistory: chatHistory,
         }),
       });
-      const data = await resp.json();
+      const data = await this._readJsonSafe(resp);
+      if (!resp.ok && !data.error) {
+        data.error = 'The server is waking up. Please wait a moment and try again.';
+      }
       if (data && data.ok && data.message) {
         const detectedCode =
           (data.detected_language &&
@@ -547,8 +574,9 @@ const UserApiClient = {
   async simulateCourtroom(summary, category = null, language = 'auto') {
     try {
       const url = this.getUrl('/api/ai/court');
-      const resp = await fetch(url, {
+      const resp = await this._fetchWithColdRetry(url, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           summary: summary,
@@ -556,7 +584,7 @@ const UserApiClient = {
           language: language,
         }),
       });
-      const data = await resp.json();
+      const data = await this._readJsonSafe(resp);
       if (data && data.ok && data.simulation) {
         return data.simulation;
       }

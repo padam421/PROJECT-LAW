@@ -156,8 +156,25 @@ const AdvocateChatBot = {
       for (const file of selected) {
         if (file.size > 10 * 1024 * 1024) throw Error(file.name + ' exceeds 10 MB.');
         const form = new FormData(); form.append('file', file);
-        const response = await fetch(AuthManager.getApiUrl('/api/advocate/documents'), {method: 'POST', credentials: 'include', body: form, signal: AbortSignal.timeout(45000)});
-        const result = await response.json(); if (!response.ok || !result.ok) throw Error(result.error || 'Document extraction failed.');
+        let response = null, result = {};
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            response = await fetch(AuthManager.getApiUrl('/api/advocate/documents'), {method: 'POST', credentials: 'include', body: form, signal: AbortSignal.timeout(45000)});
+            result = await AssistantThreads._readJson(response);
+            if ([502, 503, 504].includes(response.status) && !result.error && attempt === 0) {
+              await AssistantThreads._waitRetry?.(1000);
+              continue;
+            }
+            break;
+          } catch (err) {
+            if (AssistantThreads._isNetworkError?.(err) && attempt === 0 && !AssistantThreads._unloading) {
+              await AssistantThreads._waitRetry?.(1000);
+              continue;
+            }
+            throw AssistantThreads._isNetworkError?.(err) ? Error('Document service connection interrupted. Please retry upload.') : err;
+          }
+        }
+        if (!response.ok || !result.ok) throw Error(result.error || 'Document extraction failed.');
         if (AssistantThreads.owner() !== owner) return;
         this.files.push({...result.document, id: AssistantThreads.id('file'), threadId: t.id});
       }
@@ -191,7 +208,8 @@ const AdvocateChatBot = {
       AssistantThreads.append(t.id, {id: AssistantThreads.id('msg'), sender: 'ai', text: result.message, sources: result.sources, sections: result.sections,
         validation: result.validation, lang: result.detected_language?.detected_language_code || lang, time: new Date().toISOString()});
     } catch (error) {
-      if (AssistantThreads.owner() === owner) AssistantThreads.append(t.id, {id: AssistantThreads.id('msg'), sender: 'ai', text: error.message, error: true, time: new Date().toISOString()});
+      if (AssistantThreads._unloading) return;
+      if (AssistantThreads.owner() === owner) AssistantThreads.append(t.id, {id: AssistantThreads.id('msg'), sender: 'ai', text: AssistantThreads._friendlyError ? AssistantThreads._friendlyError(error) : error.message, error: true, time: new Date().toISOString()});
     } finally { this.pending.delete(t.id); if (AssistantThreads.owner() === owner && AssistantThreads.active(false)?.id === t.id) this.refresh(); }
   },
   retry(id) {

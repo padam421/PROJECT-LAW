@@ -180,19 +180,60 @@ const UserCasePage = {
   },
 
   _isRecording: false,
+  _recognition: null,
   toggleRecording() {
-    this._isRecording = !this._isRecording;
     const btn = document.getElementById('voice-btn');
     const text = document.getElementById('voice-text');
+    const transcriptEl = document.getElementById('voice-transcript');
+    const textarea = document.getElementById('tell-textarea');
     if (this._isRecording) {
-      btn.classList.add('recording');
-      btn.innerHTML = '<span class="material-symbols-rounded">stop</span>';
-      text.textContent = 'Listening... Tap to stop';
-    } else {
-      btn.classList.remove('recording');
-      btn.innerHTML = '<span class="material-symbols-rounded">mic</span>';
-      text.textContent = 'Tap to speak again';
-      document.getElementById('voice-transcript').textContent = '"My neighbor is building a wall on my property land and I need help to stop this..."';
+      this._isRecording = false;
+      try { this._recognition?.stop(); } catch (_) {}
+      if (btn) { btn.classList.remove('recording'); btn.innerHTML = '<span class="material-symbols-rounded">mic</span>'; }
+      if (text) text.textContent = 'Tap to speak again';
+      return;
+    }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      if (text) text.textContent = 'Voice typing works in Chrome or Edge. Use Type mode instead.';
+      if (window.Utils) Utils.showToast('Voice typing requires Chrome or Edge.', 'warning');
+      return;
+    }
+    try {
+      const recognition = new Recognition();
+      this._recognition = recognition;
+      recognition.lang = document.documentElement.lang === 'hi' ? 'hi-IN' : 'en-IN';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      const baseText = textarea ? textarea.value.trim() : '';
+      recognition.onstart = () => {
+        this._isRecording = true;
+        if (btn) { btn.classList.add('recording'); btn.innerHTML = '<span class="material-symbols-rounded">stop</span>'; }
+        if (text) text.textContent = 'Listening... Tap to stop';
+      };
+      recognition.onresult = (event) => {
+        const spoken = Array.from(event.results).map(r => r[0]?.transcript?.trim() || '').filter(Boolean).join(' ');
+        if (transcriptEl) transcriptEl.textContent = spoken;
+        if (textarea && spoken) {
+          textarea.value = baseText ? `${baseText} ${spoken}` : spoken;
+          this.updateCharCount();
+          this.handleTextareaInput();
+        }
+      };
+      recognition.onerror = () => {
+        this._isRecording = false;
+        if (btn) { btn.classList.remove('recording'); btn.innerHTML = '<span class="material-symbols-rounded">mic</span>'; }
+        if (text) text.textContent = 'Could not capture audio. Check microphone access and tap to retry.';
+      };
+      recognition.onend = () => {
+        this._isRecording = false;
+        if (btn) { btn.classList.remove('recording'); btn.innerHTML = '<span class="material-symbols-rounded">mic</span>'; }
+        if (text) text.textContent = 'Tap to speak again';
+      };
+      recognition.start();
+    } catch (_) {
+      this._isRecording = false;
+      if (text) text.textContent = 'Microphone unavailable. Check permissions and try again.';
     }
   },
 

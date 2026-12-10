@@ -118,15 +118,31 @@ class LegalRAGEngine:
             self.portable = PortableSearch(os.environ.get('SEARCH_INDEX_DIR', os.path.join(PROJECT_ROOT, 'data', 'search')))
             self.total_vectors = self.portable.total
         elif self.retrieval_backend == 'chroma':
+            os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
             from chromadb.utils import embedding_functions
             self.embedding_fn = embedding_functions.DefaultEmbeddingFunction()
             self._init_collections()
         else:
             raise RuntimeError('RAG_BACKEND must be chroma or sqlite')
 
+    def _warmup_chroma(self):
+        try:
+            col = self.collections.get('narcotics') or next(iter(self.collections.values()), None)
+            if col is not None:
+                lock = getattr(self, '_chroma_lock', None)
+                if lock:
+                    with lock:
+                        col.query(query_texts=['bail'], n_results=1)
+                else:
+                    col.query(query_texts=['bail'], n_results=1)
+        except Exception:
+            pass
+
     def _init_collections(self):
         """Initializes ChromaDB clients and loads all 5 Supreme Court collections."""
         import chromadb
+        import threading
+        self._chroma_lock = threading.Lock()
         for key, meta in COLLECTIONS_META.items():
             folder_path = os.path.join(CHROMA_DIR, meta["folder"])
             if os.path.exists(folder_path):
@@ -143,6 +159,8 @@ class LegalRAGEngine:
             else:
                 print(f"Warning: Folder not found {folder_path}")
         print(f"RAG Engine ready. Total indexed Supreme Court vectors: {self.total_vectors:,}")
+        if self.collections:
+            threading.Thread(target=self._warmup_chroma, daemon=True).start()
 
     def is_legal_query(self, query: str) -> bool:
         """Determines if the query has legal context or is completely out-of-scope."""
@@ -195,11 +213,20 @@ class LegalRAGEngine:
                 continue
             col = self.collections[key]
             try:
-                query_res = col.query(
-                    query_texts=[query],
-                    n_results=min(top_k, 5),
-                    include=["documents", "metadatas", "distances"]
-                )
+                lock = getattr(self, '_chroma_lock', None)
+                if lock:
+                    with lock:
+                        query_res = col.query(
+                            query_texts=[query],
+                            n_results=min(top_k, 5),
+                            include=["documents", "metadatas", "distances"]
+                        )
+                else:
+                    query_res = col.query(
+                        query_texts=[query],
+                        n_results=min(top_k, 5),
+                        include=["documents", "metadatas", "distances"]
+                    )
                 if query_res and query_res.get("documents"):
                     docs = query_res["documents"][0]
                     metas = query_res["metadatas"][0]
@@ -287,7 +314,8 @@ class LegalRAGEngine:
 
         candidate_models = [
             "gemini-3.1-flash-lite",
-            "gemini-3.1-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
             "gemini-flash-lite-latest",
             "gemini-flash-latest"
         ]
@@ -338,7 +366,8 @@ class LegalRAGEngine:
                     headers={"Content-Type": "application/json"}
                 )
                 try:
-                    with urllib.request.urlopen(req, timeout=min(10 if profile=='court_review' else 16,remaining) if court else min(20, remaining)) as resp:
+                    req_timeout = min(10 if profile=='court_review' else 16, remaining) if court else min(20 if model == candidate_models[0] else 25, remaining)
+                    with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                         res = json.loads(resp.read().decode("utf-8"))
                         response_candidates = res.get("candidates", [])
                         if response_candidates and "content" in response_candidates[0]:
@@ -353,6 +382,13 @@ class LegalRAGEngine:
                                         raise ValueError('Incomplete structured response')
                                     setattr(self,preferred_attr,model)
                                     cooldown.pop(model,None)
+                                elif json_output:
+                                    cleaned = text.strip()
+                                    if cleaned.startswith('```'):
+                                        cleaned = cleaned.split('\n', 1)[-1].rsplit('```', 1)[0].strip()
+                                    parsed = json.loads(cleaned)
+                                    if response_candidates[0].get('finishReason') == 'MAX_TOKENS':
+                                        raise ValueError('Incomplete JSON response')
                                 return text
                         if court:raise ValueError('Empty structured response')
                 except urllib.error.HTTPError as e:
@@ -367,9 +403,7 @@ class LegalRAGEngine:
                             rate_cooldown[model]=time.monotonic()+delay;self._court_rate_cooldown=rate_cooldown
                         cooldown[model]=time.monotonic()+delay;setattr(self,cooldown_attr,cooldown)
                         break
-                    if e.code in [429, 503]:
-                        time.sleep(1.0)
-                        continue
+                    # Switch immediately to the next fallback model on rate-limit, 5xx, or missing model.
                     break
                 except Exception as e:
                     # Exception text can contain the provider URL/API key; log only its type.
@@ -377,8 +411,7 @@ class LegalRAGEngine:
                     if court:
                         cooldown[model]=time.monotonic()+5;setattr(self,cooldown_attr,cooldown)
                         break
-                    time.sleep(1.0)
-                    continue
+                    break
 
         if court:
             # The first timeout's short cooldown can expire while trying the fallback.
@@ -432,29 +465,34 @@ Respond strictly in valid JSON format:
   "english_translation": "<Formal legal English translation and targeted search keywords for Supreme Court precedent retrieval>"
 }}"""
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key={api_key}"
-        payload = {
+        payload_bytes = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
-        }
+        }).encode("utf-8")
 
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-                candidates = res.get("candidates", [])
-                if candidates and "content" in candidates[0]:
-                    parts = candidates[0]["content"].get("parts", [])
-                    if parts:
-                        parsed = json.loads(parts[0].get("text", "{}"))
-                        if "english_translation" in parsed and parsed["english_translation"]:
-                            return parsed
-        except Exception as e:
-            print(f"Language detection/problem analysis notice: {e}")
+        for model in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=payload_bytes,
+                    headers={"Content-Type": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                    candidates = res.get("candidates", [])
+                    if candidates and "content" in candidates[0]:
+                        parts = candidates[0]["content"].get("parts", [])
+                        if parts:
+                            parsed = json.loads(parts[0].get("text", "{}"))
+                            if "english_translation" in parsed and parsed["english_translation"]:
+                                return parsed
+            except urllib.error.HTTPError as e:
+                print(f"Language detection/problem analysis notice ({model}): HTTP {e.code}")
+                if e.code not in (404, 408, 429, 500, 502, 503, 504):
+                    break
+            except Exception as e:
+                print(f"Language detection/problem analysis notice ({model}): {type(e).__name__}")
 
         # Fallback if call fails or non-JSON
         return {

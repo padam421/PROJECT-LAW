@@ -405,15 +405,18 @@ const LiveCourt = {
     };
     const update=sim._updateStageMotion.bind(sim);sim._updateStageMotion=()=>{
       const stage=sim._activeStage;
+      // The live transcript changes at turn boundaries. Avoid parsing the account
+      // and looking up its stored thread on every animation frame.
+      if(!stage || sim._isPaused || sim._awaiting || !sim._speechDone || !this.context)return update();
+      if(!this.session())return update();
       if(stage&&sim._timeline[sim._timelineIndex]){
         stage._liveId ||= sim._timeline[sim._timelineIndex]._liveId||AssistantThreads.id('turn');
         sim._timeline[sim._timelineIndex]._liveId=stage._liveId;
       }
-      if(this.session()&&stage&&!sim._isPaused&&sim._speechDone&&!sim._awaiting&&
-        (stage.kind==='answer'||stage.kind==='dialogue'&&stage.actor.startsWith('WITNESS'))&&
+      if((stage.kind==='answer'||stage.kind==='dialogue'&&stage.actor.startsWith('WITNESS'))&&
         this.examination(stage)?.examinationStage==='direct'&&!stage._reacted){this.react(stage);return;}
-      if(this.session()&&stage&&!sim._isPaused&&!sim._awaiting&&sim._speechDone&&sim._stageElapsed>=Math.max(stage.duration,.65))this.completed(stage);
-      const before=sim._timelineIndex;update();if(this.session()&&stage&&sim._timelineIndex!==before){this.completed(stage);this.persist();}
+      if(sim._stageElapsed>=Math.max(stage.duration,.65))this.completed(stage);
+      const before=sim._timelineIndex;update();if(sim._timelineIndex!==before){this.completed(stage);this.persist();}
     };
     const render=sim._renderInteraction.bind(sim);sim._renderInteraction=stage=>{
       const examination=this.examination(stage);

@@ -73,7 +73,10 @@ const AdvocateRehearsal = {
     try {
       const result = await AssistantThreads.api('rehearsal', {record:s.record, stage:s.stage, side:s.side, round:s.round || 1, language:'auto', transcript, submission});
       patch(s => { s.transcript.push({actor:'PRACTICE', text:result.message, sections:result.sections, sources:result.sources, stage:s.stage, side:s.side, round:s.round || 1, time:new Date().toISOString()}); s.error = ''; });
-    } catch (error) { patch(s => { s.error = error.message; }); }
+    } catch (error) {
+      if (AssistantThreads._unloading) return;
+      patch(s => { s.error = AssistantThreads._friendlyError ? AssistantThreads._friendlyError(error) : error.message; });
+    }
     finally { this.pending.delete(s.id); if (this.context?.sessionId === c.sessionId && AssistantThreads.owner() === c.owner) this.refresh(); }
   },
   export() { const s = this.session(); if (!s) return; const url = URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], {type:'application/json'})); const a = document.createElement('a'); a.href = url; a.download = 'advocate-hearing-' + s.id + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); },

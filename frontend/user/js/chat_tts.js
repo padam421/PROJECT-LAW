@@ -95,7 +95,13 @@ const NyaySetuTTS = {
     const timer=this._later(run,()=>abort.abort(),15000);
     try {
       const url=typeof AuthManager!=='undefined'?AuthManager.getApiUrl('/api/ai/tts'):'/api/ai/tts';
-      const response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:run.chunks[run.index],language:run.lang}),signal:abort.signal});
+      let response=null;
+      for(let attempt=0;attempt<2;attempt++){
+        response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:run.chunks[run.index],language:run.lang}),signal:abort.signal});
+        if(response.ok||![502,503,504].includes(response.status)||attempt===1||!this._current(run))break;
+        await new Promise(resolve=>this._later(run,resolve,800));
+        if(!this._current(run))return;
+      }
       if(!response.ok||!response.headers.get('content-type')?.includes('audio/'))throw Error('Audio service unavailable');
       const blob=await response.blob();this._clearTimer(run,timer);if(!this._current(run))return;
       run.url=URL.createObjectURL(blob);const audio=new Audio(run.url);run.audio=audio;

@@ -11,6 +11,17 @@ const ApiClient = {
     return typeof AuthManager !== 'undefined' ? AuthManager.getApiUrl(endpoint) : endpoint;
   },
 
+  async _readJsonSafe(res) {
+    if (!res) return null;
+    if (typeof res.text === 'function') {
+      const raw = await res.text().catch(() => '');
+      if (!raw || !raw.trim()) return null;
+      try { return JSON.parse(raw); } catch (_) { return null; }
+    }
+    if (typeof res.json === 'function') return await res.json().catch(() => null);
+    return null;
+  },
+
   async requestJSON(endpoint, { signal, timeoutMs = 30000, ...options } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -18,15 +29,30 @@ const ApiClient = {
     if (signal?.aborted) abort();
     const timeout = setTimeout(abort, timeoutMs);
     try {
-      const res = await fetch(this.apiUrl(endpoint), { ...options, credentials: 'include', signal: controller.signal });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        const error = new Error(res.status === 401 ? 'Your session has ended. Sign in again to continue verification.' : data?.error || 'The request could not be completed. Please retry.');
-        error.status = res.status;
-        throw error;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let res;
+        try {
+          res = await fetch(this.apiUrl(endpoint), { ...options, credentials: 'include', signal: controller.signal });
+        } catch (err) {
+          if (err instanceof TypeError && attempt === 0 && !signal?.aborted && !controller.signal.aborted) {
+            await this.delay(800);
+            continue;
+          }
+          throw err;
+        }
+        const data = await this._readJsonSafe(res);
+        if ([502, 503, 504].includes(res.status) && !data?.error && attempt === 0 && !signal?.aborted && !controller.signal.aborted) {
+          await this.delay(1000);
+          continue;
+        }
+        if (!res.ok) {
+          const error = new Error(res.status === 401 ? 'Your session has ended. Sign in again to continue verification.' : data?.error || ([502, 503, 504].includes(res.status) ? 'The server is waking up. Please retry in a moment.' : 'The request could not be completed. Please retry.'));
+          error.status = res.status;
+          throw error;
+        }
+        if (!data) throw new Error('The server returned an invalid response. Please retry.');
+        return data;
       }
-      if (!data) throw new Error('The server returned an invalid response. Please retry.');
-      return data;
     } catch (error) {
       if (error.name === 'AbortError' && !signal?.aborted) throw new Error('The request took too long. Please retry; your saved submissions are retained.');
       if (error instanceof TypeError) throw new Error('Could not connect to the server. Check your connection and retry.');
@@ -309,8 +335,8 @@ const ApiClient = {
     try {
       const res = await fetch(this.apiUrl('/api/consultations/lawyer'), { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
-        return data.consultations || [];
+        const data = await this._readJsonSafe(res);
+        return data?.consultations || [];
       }
     } catch (_) {}
     return [];
@@ -320,8 +346,8 @@ const ApiClient = {
     try {
       const res = await fetch(this.apiUrl('/api/notifications?role=lawyer'), { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
-        return data.notifications || [];
+        const data = await this._readJsonSafe(res);
+        return data?.notifications || [];
       }
     } catch (_) {}
     return [];
@@ -387,7 +413,7 @@ const ApiClient = {
       headers: { 'Content-Type': 'application/json', ...this.headers() },
       body: JSON.stringify(patch)
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await this._readJsonSafe(res) || {};
     if (!res.ok) throw new Error(data.error || 'Profile update failed.');
     if (data.lawyer) Store.setState('lawyerProfile', data.lawyer);
     return data;

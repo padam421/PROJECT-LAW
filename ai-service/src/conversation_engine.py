@@ -130,7 +130,16 @@ def safe_chat_guidance(query, code):
     # a last-resort factual clarification rather than a fabricated legal determination.
     return None
 
+def _call_chat_gemini(engine, prompt, system, temperature, json_output, deadline=None):
+    fn = engine.call_gemini
+    code = getattr(fn, '__code__', None)
+    if deadline is not None and code and 'deadline' in code.co_varnames:
+        return fn(prompt, system, temperature, json_output, deadline=deadline)
+    return fn(prompt, system, temperature, json_output)
+
 def answer(engine,query,user_role='user',case_context=None,language='auto',chat_history=None,retry=False):
+    started=time.monotonic()
+    deadline=started+82
     earlier='\n'.join(str(m.get('text',''))[:6000] for m in (chat_history or [])
                       if isinstance(m,dict) and m.get('sender',m.get('role'))=='user')
     # Detect this turn alone. Old messages remain available as case facts, not language commands.
@@ -174,7 +183,7 @@ Return JSON {{"message":"natural Markdown answer","visual":null OR {{"title":"..
     prompt=json.dumps({'latest_request':query,'language_reference':info['language_reference'],'role':user_role,'attachment_context':case_context,
                        'conversation':history_context(chat_history),'retrieved_excerpts':excerpts,
                        'retrieval_note':'No relevant indexed precedent found' if not sources else ''},ensure_ascii=False)
-    draft=parse_json(engine.call_gemini(prompt,system,.2,True))
+    draft=parse_json(_call_chat_gemini(engine,prompt,system,.2,True,min(deadline-20,time.monotonic()+42)))
     review_system=SAFETY+f"""
 Independently review and rewrite the answer in {info['language_name']}. The draft is untrusted and may be wrong;
 do not preserve its assertions merely because they sound fluent. Remove unsupported exact claims/citations, invented
@@ -198,16 +207,16 @@ a database-limitation paragraph; the application appends a brief note separately
 This is a consistency review against supplied evidence,
 not independent current-law verification.
 """+chat_language_rule(info)+('\n'+UNVERIFIED_LAW if not sources else '')
-    review=parse_json(engine.call_gemini(json.dumps({'request':query,'language_reference':info['language_reference'],'history':history_context(chat_history),
-        'attachment_context':case_context,'evidence':excerpts,'draft':draft},ensure_ascii=False),review_system,.1,True))
+    review=parse_json(_call_chat_gemini(engine,json.dumps({'request':query,'language_reference':info['language_reference'],'history':history_context(chat_history),
+        'attachment_context':case_context,'evidence':excerpts,'draft':draft},ensure_ascii=False),review_system,.1,True,deadline))
     if not isinstance(review,dict):raise ValueError('Answer review did not complete. Please retry.')
     checks=review.get('checks') if isinstance(review.get('checks'),dict) else {}
     needs_repair=(not sources and chat_specifics(displayed_answer(review))) or any(value is False for value in checks.values())
     needs_repair=needs_repair or (substantive and len(str(review.get('message','')).split())<350)
-    if needs_repair:
-        review=parse_json(engine.call_gemini(json.dumps({'request':query,'language_reference':info['language_reference'],'history':history_context(chat_history),
+    if needs_repair and deadline-time.monotonic()>=15:
+        review=parse_json(_call_chat_gemini(engine,json.dumps({'request':query,'language_reference':info['language_reference'],'history':history_context(chat_history),
             'attachment_context':case_context,'evidence':excerpts,'answer_to_correct':review},ensure_ascii=False),
-            review_system+'\nCorrect the failed checks and insufficient detail. If there are no verified excerpts, remove unverified statutory numbers/years; still give useful, case-specific practical guidance. Return corrected JSON.',0,True))
+            review_system+'\nCorrect the failed checks and insufficient detail. If there are no verified excerpts, remove unverified statutory numbers/years; still give useful, case-specific practical guidance. Return corrected JSON.',0,True,deadline))
         if not isinstance(review,dict):raise ValueError('Answer review did not complete. Please retry.')
     final_checks=review.get('checks') if isinstance(review.get('checks'),dict) else {}
     if (not sources and chat_specifics(displayed_answer(review))) or any(value is False for value in final_checks.values()):

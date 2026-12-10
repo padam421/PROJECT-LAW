@@ -181,7 +181,11 @@ const RegisterPage = {
             </button>
           </div>
         </form>
-        <div style="margin-top:20px">${AuthManager.googleButtonMarkup()}</div>`
+        <div class="login-divider" style="margin-top:20px">
+          <span>OR</span>
+        </div>
+        <p class="text-muted text-body-sm" style="text-align:center;margin-bottom:10px">Continue with Google to create or access your advocate account instantly (no email OTP needed).</p>
+        <div style="margin-top:8px">${AuthManager.googleButtonMarkup()}</div>`
     });
   },
 

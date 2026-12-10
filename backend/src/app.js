@@ -24,6 +24,25 @@ app.set('trust proxy', 1);
 const config = require('./config/envConfig');
 const db = require('./config/dbConfig');
 
+const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1)$/i;
+const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+function isLoopbackBaseUrl() {
+  try {
+    return LOOPBACK_HOST_RE.test(new URL(config.appBaseUrl).hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isAllowedOrigin(origin) {
+  if (!config.isProd || !origin) return true;
+  try {
+    if (origin === new URL(config.appBaseUrl).origin) return true;
+  } catch (_) { /* ignore malformed appBaseUrl */ }
+  return isLoopbackBaseUrl() && LOOPBACK_ORIGIN_RE.test(origin);
+}
+
 app.use(helmet({
   contentSecurityPolicy: false,      // SPA loads Google Fonts/Material Symbols
   crossOriginResourcePolicy: { policy: 'cross-origin' }
@@ -35,11 +54,15 @@ app.use((req, res, next) => {
     res.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   }
+  if (req.method === 'GET' && req.path === '/api/auth/google/popup') {
+    res.set('Cross-Origin-Opener-Policy', 'unsafe-none');
+    res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  }
   next();
 });
 app.use(cors({
   origin: (origin, callback) => {
-    if (!config.isProd || !origin || origin === new URL(config.appBaseUrl).origin) return callback(null, true);
+    if (isAllowedOrigin(origin)) return callback(null, true);
     callback(null, false);
   },
   credentials: true                  // allow the HttpOnly session cookie
@@ -52,7 +75,8 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   const origin = req.get('origin');
-  if (config.isProd && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+  const localAllowedOrigin = Boolean(origin && isLoopbackBaseUrl() && LOOPBACK_ORIGIN_RE.test(origin));
+  if (config.isProd && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !localAllowedOrigin &&
       ((origin && origin !== new URL(config.appBaseUrl).origin) || req.get('sec-fetch-site') === 'cross-site')) {
     return res.status(403).json({ error: 'This request must come from the website.' });
   }

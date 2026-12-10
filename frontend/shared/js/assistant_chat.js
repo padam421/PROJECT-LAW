@@ -77,7 +77,7 @@ const AssistantChat = {
       if(AssistantThreads.owner()!==owner)return;
       AssistantThreads.append(t.id,{id:AssistantThreads.id('msg'),sender:'ai',text:result.message,lang:result.detected_language?.detected_language_code||lang,
         visual:result.visual,sources:result.sources,validation:result.validation,time:new Date().toISOString()});
-    }catch(error){if(AssistantThreads.owner()===owner)AssistantThreads.append(t.id,{id:AssistantThreads.id('msg'),sender:'ai',text:error.message,error:true,lang,time:new Date().toISOString()});}
+    }catch(error){if(AssistantThreads._unloading)return;if(AssistantThreads.owner()===owner)AssistantThreads.append(t.id,{id:AssistantThreads.id('msg'),sender:'ai',text:AssistantThreads._friendlyError?AssistantThreads._friendlyError(error):error.message,error:true,lang,time:new Date().toISOString()});}
     finally{this.pending.delete(t.id);if(AssistantThreads.owner()===owner&&AssistantThreads.active(false)?.id===t.id&&document.getElementById('chat-messages'))this.refresh();}
   },
   install(){

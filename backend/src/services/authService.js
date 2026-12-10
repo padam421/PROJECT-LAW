@@ -1159,13 +1159,20 @@ async function loginGoogle(profile, role, req) {
     Object.assign(user, { fullName: String(profile.name || '').slice(0, 120),
       isGoogleAuth: true, googleSubject: profile.sub, isVerified: true,
       registrationStage: role === 'lawyer' ? 'awaiting_profile' : 'complete' });
+    if (typeof profile.picture === 'string' && /^https:\/\//i.test(profile.picture) && profile.picture.length <= 500) {
+      user.profilePhoto = profile.picture;
+    }
     await DbService.createUser(user);
-    if (role === 'user') await DbService.saveUserProfile({ userId: user.id, fullName: user.fullName });
+    if (role === 'user') await DbService.saveUserProfile({ userId: user.id, fullName: user.fullName, profilePhoto: user.profilePhoto || null });
+    else if (role === 'lawyer') await DbService.saveLawyerProfile({ userId: user.id, fullName: user.fullName || 'Advocate', specialization: '', profilePhoto: user.profilePhoto || null });
   }
   const googleName = String(profile.name || '').trim().slice(0, 120);
   if (googleName) {
     user.googleName = googleName;
     if (!user.fullName || user.fullName === 'Verification Desk') user.fullName = googleName;
+    if (!user.profilePhoto && typeof profile.picture === 'string' && /^https:\/\//i.test(profile.picture) && profile.picture.length <= 500) {
+      user.profilePhoto = profile.picture;
+    }
     await DbService.createUser(user);
   }
   const session = createSession(user, getDeviceProfile(req));

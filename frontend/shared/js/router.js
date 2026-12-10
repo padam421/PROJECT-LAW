@@ -72,6 +72,11 @@ const Router = {
       query = '?' + parts.slice(1).join('?');
     }
     if (!path.startsWith('/')) path = '/' + path;
+    if (path === '/login' && query === '?next=court') this._returnToCourt = true;
+    if (path === '/home' && this._returnToCourt) {
+      path = '/court/simulate';
+      this._returnToCourt = false;
+    }
 
     for (const guard of this._guards) {
       const result = guard(path, this.currentRoute);
@@ -102,7 +107,9 @@ const Router = {
         return;
       }
       if (navigationId !== this._navigationId) return;
-      if (!AuthManager.isLoggedIn()) return this.navigate('/login');
+      if (!AuthManager.isLoggedIn()) {
+        return this.navigate(path === '/court/simulate' ? '/login?next=court' : '/login');
+      }
       const requiredRole = typeof AuthManager.portalRole === 'function' ? AuthManager.portalRole() : null;
       const allowed = typeof AuthManager.canUsePortal === 'function'
         ? AuthManager.canUsePortal() : AuthManager.getSession()?.role === requiredRole;
@@ -111,6 +118,8 @@ const Router = {
         return this.navigate('/login');
       }
     }
+
+    if (target.requiresAuth) this._returnToCourt = false;
 
     // Leave hook of current page
     if (this.currentRoute) {
@@ -177,6 +186,9 @@ const Router = {
      INIT
      -------------------------------------------------------- */
   init() {
+    if (typeof AuthManager !== 'undefined' && typeof AuthManager.warmBackend === 'function') {
+      AuthManager.warmBackend();
+    }
     window.addEventListener('hashchange', () => {
       const full = window.location.hash.replace(/^#/, '').trim();
       const path = this.getPathFromHash();

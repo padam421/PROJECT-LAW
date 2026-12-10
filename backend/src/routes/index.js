@@ -61,7 +61,11 @@ router.get('/ready', async (_req, res) => {
    (marks email verified + HttpOnly session cookie) → complete profile. */
 router.post('/auth/register-initiate', auth.registerInitiate);
 router.post('/auth/google', auth.googleLogin);
-router.get('/public-config', (_req, res) => res.json({ googleClientId: process.env.GOOGLE_CLIENT_ID || '' }));
+router.get('/auth/google/popup', auth.googlePopupBridge);
+router.get('/public-config', (_req, res) => res.json({
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleAuthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID)
+}));
 router.post('/auth/demo-lawyer', auth.startLawyerDemo);
 router.post('/auth/register-complete', authenticate, auth.registerComplete);
 router.post('/auth/login', auth.login);
@@ -408,6 +412,39 @@ router.patch('/notifications/:id/read', authenticate, async (req, res) => {
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:5000';
 const aiCapacity = require('../middlewares/aiCapacity');
 
+async function readJsonSafe(response) {
+  const raw = await response.text();
+  if (!raw || !raw.trim()) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function fetchAiWithColdStartRetry(endpoint, payload, timeoutMs) {
+  const { ensureAIServiceRunning } = require('../services/aiSupervisor');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(`${AI_SERVICE_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const data = await readJsonSafe(response);
+      if (data !== null) return { response, data };
+      if (attempt === 1 || (response.status !== 502 && response.status !== 503 && response.status !== 504)) {
+        return { response, data: null };
+      }
+    } catch (err) {
+      if (attempt === 1 || err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err;
+    }
+    await ensureAIServiceRunning().catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+}
+
 // POST keeps answer text out of browser URLs and access logs.
 router.post('/ai/tts', authenticate, async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -416,29 +453,35 @@ router.post('/ai/tts', authenticate, async (req, res) => {
       !['hi','en','mr','gu','bn','ta','te','kn','ml','pa','ur','or','as','ne','sa'].includes(language)) {
     return res.status(400).json({ ok: false, error: 'Invalid speech text or language.' });
   }
-  try {
-    const response = await fetch(`${AI_SERVICE_URL}/api/ai/tts`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, language }), signal: AbortSignal.timeout(12000)
-    });
-    if (!response.ok || !response.headers.get('content-type')?.includes('audio/')) {
-      return res.status(502).json({ ok: false, error: 'Speech service is unavailable. Please retry.' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(`${AI_SERVICE_URL}/api/ai/tts`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, language }), signal: AbortSignal.timeout(attempt === 0 ? 10000 : 8000)
+      });
+      if (response.ok && response.headers.get('content-type')?.includes('audio/')) {
+        return res.type('audio/mpeg').send(Buffer.from(await response.arrayBuffer()));
+      }
+      if (attempt === 1 || !response.status || response.status < 500) {
+        return res.status(502).json({ ok: false, error: 'Speech service is unavailable. Please retry.' });
+      }
+    } catch (_) {
+      if (attempt === 1) {
+        return res.status(502).json({ ok: false, error: 'Speech service is unavailable. Please retry.' });
+      }
     }
-    res.type('audio/mpeg').send(Buffer.from(await response.arrayBuffer()));
-  } catch (_) {
-    res.status(502).json({ ok: false, error: 'Speech service is unavailable. Please retry.' });
   }
 });
 
 router.post('/ai/chat', authenticate, aiCapacity, async (req, res) => {
   try {
-    const aiResp = await fetch(`${AI_SERVICE_URL}/api/ai/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(230000),
-    });
-    const data = await aiResp.json();
+    const { response: aiResp, data } = await fetchAiWithColdStartRetry('/api/ai/chat', req.body, 230000);
+    if (!data) {
+      return res.status(502).json({
+        ok: false,
+        error: 'Nyay Setu AI Service is currently warming up. Please wait a moment and try again.',
+      });
+    }
     res.status(aiResp.status).json(data);
   } catch (err) {
     console.error('AI Proxy Error:', err.message);
@@ -454,13 +497,13 @@ router.post('/ai/chat', authenticate, aiCapacity, async (req, res) => {
 
 router.post('/ai/court', authenticate, aiCapacity, async (req, res) => {
   try {
-    const aiResp = await fetch(`${AI_SERVICE_URL}/api/ai/court`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(70000),
-    });
-    const data = await aiResp.json();
+    const { response: aiResp, data } = await fetchAiWithColdStartRetry('/api/ai/court', req.body, 70000);
+    if (!data) {
+      return res.status(502).json({
+        ok: false,
+        error: 'Courtroom Simulator AI service is currently unavailable.',
+      });
+    }
     if (aiResp.headers.get('retry-after')) res.set('Retry-After', aiResp.headers.get('retry-after'));
     res.status(aiResp.status).json(data);
   } catch (err) {
@@ -475,7 +518,8 @@ router.post('/ai/court', authenticate, aiCapacity, async (req, res) => {
 router.get('/ai/health', async (_req, res) => {
   try {
     const aiResp = await fetch(`${AI_SERVICE_URL}/api/ai/health`, { signal: AbortSignal.timeout(2500) });
-    const data = await aiResp.json();
+    const data = await readJsonSafe(aiResp);
+    if (!data) return res.status(502).json({ ok: false, status: 'offline', error: 'AI service is warming up.' });
     res.status(aiResp.status).json(data);
   } catch (err) {
     res.status(502).json({ ok: false, status: 'offline', error: 'AI service is unavailable.' });

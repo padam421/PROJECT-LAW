@@ -11,6 +11,32 @@ const db = require('../config/dbConfig');
 const bcrypt = require('bcryptjs');
 const { validateBody, validatePassword, validateEmail } = require('../utils/helpers');
 
+let _googleClient = null;
+function getGoogleOAuthClient() {
+  if (!_googleClient) {
+    const { OAuth2Client } = require('google-auth-library');
+    _googleClient = new OAuth2Client();
+    _googleClient.transporter.defaults = { ..._googleClient.transporter.defaults, timeout: 10000 };
+  }
+  return _googleClient;
+}
+
+async function verifyGoogleCredential(credential, audience) {
+  const client = getGoogleOAuthClient();
+  const isTransient = (err) => {
+    const code = err?.code || err?.cause?.code || '';
+    const msg = String(err?.message || '').toLowerCase();
+    return ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND'].includes(code) ||
+      msg.includes('timeout') || msg.includes('network') || msg.includes('socket');
+  };
+  try {
+    return await client.verifyIdToken({ idToken: credential, audience });
+  } catch (err) {
+    if (!isTransient(err)) throw err;
+    return await client.verifyIdToken({ idToken: credential, audience });
+  }
+}
+
 exports.googleLogin = async (req, res) => {
   const { credential, role = 'user' } = req.body || {};
   if (!['user', 'lawyer'].includes(role) || typeof credential !== 'string' || credential.length > 10000 || !credential) {
@@ -19,10 +45,7 @@ exports.googleLogin = async (req, res) => {
   if (!process.env.GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'Google sign-in is not configured. Use email and password.' });
   let profile;
   try {
-    const { OAuth2Client } = require('google-auth-library');
-    const client = new OAuth2Client();
-    client.transporter.defaults = { ...client.transporter.defaults, timeout: 10000 };
-    const ticket = await client.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
+    const ticket = await verifyGoogleCredential(credential, process.env.GOOGLE_CLIENT_ID);
     profile = ticket.getPayload();
     if (!profile?.sub || !profile.email || profile.email_verified !== true) throw new Error('Unverified identity');
   } catch (_) { return res.status(401).json({ error: 'Google could not verify this sign-in. Retry or use email and password.' }); }
@@ -31,7 +54,182 @@ exports.googleLogin = async (req, res) => {
     if (!result.ok) return res.status(result.code).json({ error: result.error });
     authService.setAuthCookie(res, result.token);
     res.json({ ok: true, user: result.user, sessionId: result.sessionId });
-  } catch (_) { res.status(503).json({ error: 'Sign-in could not be saved. Please retry.' }); }
+  } catch (err) {
+    console.error('[authController] googleLogin save error:', err && err.message);
+    res.status(503).json({ error: 'Sign-in could not be saved. Please retry.' });
+  }
+};
+
+exports.googlePopupBridge = (req, res) => {
+  const role = req.query.role === 'lawyer' ? 'lawyer' : 'user';
+  const rawOpener = String(req.query.opener || '').trim();
+  const rawNonce = String(req.query.nonce || '').trim();
+  const nonce = /^[A-Za-z0-9_-]{8,64}$/.test(rawNonce) ? rawNonce : '';
+  const clientId = process.env.GOOGLE_CLIENT_ID || '';
+
+  let openerOrigin = '';
+  try {
+    const u = new URL(rawOpener);
+    if (/^(localhost|127\.0\.0\.1)$/i.test(u.hostname) && /^https?:$/i.test(u.protocol)) {
+      openerOrigin = u.origin;
+    }
+  } catch (_) {
+    openerOrigin = '';
+  }
+
+  res.set('Cross-Origin-Opener-Policy', 'unsafe-none');
+  res.set('Cache-Control', 'no-store');
+  res.set('Content-Type', 'text/html; charset=utf-8');
+
+  const portalLabel = role === 'lawyer' ? 'Advocate Portal' : 'Citizen / Client Portal';
+  const safeClientId = JSON.stringify(clientId);
+  const safeOpenerOrigin = JSON.stringify(openerOrigin);
+  const safeRole = JSON.stringify(role);
+  const safeNonce = JSON.stringify(nonce);
+
+  res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Continue with Google — Nyay Setu</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: linear-gradient(135deg, #0f1923 0%, #1a2744 100%);
+      color: #111827;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: #ffffff;
+      border-radius: 20px;
+      padding: 32px 26px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(13, 148, 136, 0.1);
+      color: #0f766e;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 1.25rem; font-weight: 700; color: #1a2744; margin-bottom: 8px; }
+    p { font-size: 0.88rem; color: #4b5563; line-height: 1.5; margin-bottom: 22px; }
+    #gsi-popup-btn { display: flex; justify-content: center; min-height: 44px; }
+    .status { margin-top: 16px; font-size: 0.82rem; color: #6b7280; }
+    .status.err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">Nyay Setu &bull; ${portalLabel}</div>
+    <h1>Sign in with Google</h1>
+    <p>Choose your Google account below to sign in or create your Nyay Setu account.</p>
+    <div id="gsi-popup-btn">Loading Google sign-in…</div>
+    <div id="status" class="status"></div>
+  </div>
+  <script>
+    (function () {
+      const clientId = ${safeClientId};
+      const openerOrigin = ${safeOpenerOrigin};
+      const role = ${safeRole};
+      const nonce = ${safeNonce};
+      const host = document.getElementById('gsi-popup-btn');
+      const statusEl = document.getElementById('status');
+
+      if (!clientId) {
+        host.textContent = '';
+        statusEl.className = 'status err';
+        statusEl.textContent = 'Google sign-in is not configured on the server.';
+        return;
+      }
+
+      async function handleCredential(response) {
+        if (!response || !response.credential) {
+          statusEl.className = 'status err';
+          statusEl.textContent = 'Google did not return a credential. Please retry.';
+          return;
+        }
+        if (window.opener && !window.opener.closed && openerOrigin) {
+          statusEl.textContent = 'Verified! Completing sign-in…';
+          window.opener.postMessage({
+            type: 'nyay_google_credential',
+            credential: response.credential,
+            role,
+            nonce
+          }, openerOrigin);
+          setTimeout(() => window.close(), 120);
+          return;
+        }
+        try {
+          statusEl.textContent = 'Signing you in…';
+          const res = await fetch('/api/auth/google', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: response.credential, role })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.user) throw new Error(data.error || 'Sign-in failed');
+          window.location.href = role === 'lawyer' ? '/frontend/lawyer/index.html#/dashboard' : '/frontend/user/index.html#/home';
+        } catch (err) {
+          statusEl.className = 'status err';
+          statusEl.textContent = err.message || 'Sign-in failed. Please retry.';
+        }
+      }
+
+      function mountButton() {
+        if (!window.google || !window.google.accounts || !window.google.accounts.id) return false;
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          ux_mode: 'popup',
+          auto_select: false,
+          button_auto_select: false,
+          use_fedcm_for_button: false,
+          callback: handleCredential
+        });
+        host.replaceChildren();
+        window.google.accounts.id.renderButton(host, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: 'continue_with',
+          shape: 'pill',
+          width: '320'
+        });
+        return true;
+      }
+
+      let attempts = 0;
+      const timer = setInterval(() => {
+        attempts += 1;
+        if (mountButton()) {
+          clearInterval(timer);
+        } else if (attempts > 60) {
+          clearInterval(timer);
+          host.textContent = '';
+          statusEl.className = 'status err';
+          statusEl.textContent = 'Google sign-in could not load. Check your internet connection and reopen this window.';
+        }
+      }, 150);
+    })();
+  </script>
+</body>
+</html>`);
 };
 
 /* Schema for phase-2 profile completion (professional credentials) */

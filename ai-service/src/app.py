@@ -7,6 +7,7 @@ app.py — Flask REST API for Legal RAG Chatbot & Virtual Court Simulator
 
 import os
 import sys
+import time
 
 # Ensure UTF-8 on Windows
 if sys.platform == "win32":
@@ -253,11 +254,23 @@ def tts():
         clean_text = text[:300].strip()
         encoded = urllib.parse.quote(clean_text)
         url = f"https://translate.google.com/translate_tts?ie=UTF-8&q={encoded}&tl={lang}&client=tw-ob"
-        req = urllib.request.Request(url, headers={
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-        })
-        with urllib.request.urlopen(req, timeout=8) as res:
-            audio_data = res.read()
+        last_error = None
+        audio_data = b""
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(url, headers={
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                })
+                with urllib.request.urlopen(req, timeout=5) as res:
+                    audio_data = res.read()
+                if audio_data:
+                    break
+            except Exception as err:
+                last_error = err
+                if attempt == 0:
+                    time.sleep(0.25)
+        if not audio_data:
+            raise last_error or RuntimeError('Empty speech audio response')
 
         resp = Response(audio_data, mimetype="audio/mpeg")
         resp.headers['Access-Control-Allow-Origin'] = '*'

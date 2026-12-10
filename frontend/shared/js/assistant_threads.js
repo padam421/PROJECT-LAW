@@ -58,14 +58,44 @@ const AssistantThreads = {
   append(id,message){return this.change(id,t=>{t.messages.push(message);if(t.title==='New conversation'&&message.sender==='user')t.title=message.text.slice(0,80);});},
   url(path){return typeof AuthManager!=='undefined'?AuthManager.getApiUrl('/api/assistant'+path):'/api/assistant'+path;},
   queue(id){if(!this.owner())return;clearTimeout(this._timers.get(id));this._timers.set(id,setTimeout(()=>this.sync(id),400));},
+  _unloading:false,
+  _isNetworkError(error){return !!error&&(error.name==='TypeError'||/failed to fetch|load failed|networkerror|network request failed/i.test(error.message||''));},
+  _friendlyError(error){return this._isNetworkError(error)?'सर्वर से संपर्क बाधित हुआ या सर्वर जाग रहा है। आपका प्रश्न सुरक्षित है — कृपया पुनः प्रयास करें। (Connection interrupted while waking server — please try again.)':(error?.message||'AI response unavailable. Your messages remain saved.');},
   notify(message,type='info'){if(typeof Utils!=='undefined'&&Utils.showToast)Utils.showToast(message,type);},
+  async _readJson(response){
+    if(!response)return {};
+    if(typeof response.text==='function'){const raw=await response.text().catch(()=>'');if(!raw||!raw.trim())return {};try{return JSON.parse(raw);}catch(_){return {};}}
+    if(typeof response.json==='function')return await response.json().catch(()=>({}));
+    return {};
+  },
+  async _waitRetry(ms,signal){
+    return new Promise((resolve,reject)=>{
+      let done=false,timer=null;
+      const finish=err=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',onAbort);err?reject(err):resolve();};
+      const onAbort=()=>finish(Object.assign(new Error('cancelled'),{name:'AbortError'}));
+      if(signal?.aborted)return onAbort();
+      signal?.addEventListener('abort',onAbort,{once:true});
+      timer=setTimeout(()=>finish(),ms);
+      if(!timer)Promise.resolve().then(()=>finish());
+    });
+  },
   async hydrate(){
     this.ensure();if(!this._owner)return;if(this._hydration)return this._hydration;
     const owner=this._owner;
     this._hydration=(async()=>{
       try{
-        const response=await fetch(this.url('/threads'),{credentials:'include'});if(!response.ok)throw Error('History sync unavailable');
-        const {threads}=await response.json();if(this.owner()!==owner)return;
+        let response=null;
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            response=await fetch(this.url('/threads'),{credentials:'include'});
+            if(response.ok||![502,503,504].includes(response.status)||attempt===1)break;
+          }catch(err){
+            if(!this._isNetworkError(err)||attempt===1||this._unloading||(typeof navigator!=='undefined'&&navigator.onLine===false))throw err;
+          }
+          await this._waitRetry(1200);
+        }
+        if(!response||!response.ok)throw Error('History sync unavailable');
+        const {threads}=await this._readJson(response);if(this.owner()!==owner)return;
         for(const remote of threads||[]){
           const local=this._data.threads.find(t=>t.id===remote.id);
           if(!local)this._data.threads.push({...remote,dirty:false});
@@ -82,11 +112,20 @@ const AssistantThreads = {
     const lock=owner+'/'+id;if(this._saving.has(lock)){this.queue(id);return;}
     const snapshot=JSON.parse(JSON.stringify(t)),stamp=t.localVersion||0;this._saving.set(lock,true);
     try{
-      const response=await fetch(this.url('/threads/'+encodeURIComponent(id)),{method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:snapshot,expectedRevision:t.revision||0})});
-      if(this.owner()!==owner)return;
-      if(response.status===409){t.conflict=true;this.notify('Another tab updated this chat. Your copy is kept; export it before refreshing.','warning');return;}
-      if(!response.ok)throw Error('Sync failed');
-      const data=await response.json();t.revision=data.thread.revision;t.dirty=(t.localVersion||0)!==stamp;this._syncState='saved';this.persist();if(t.dirty)this.queue(id);
+      let response=null;
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          response=await fetch(this.url('/threads/'+encodeURIComponent(id)),{method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:snapshot,expectedRevision:t.revision||0})});
+          if(this.owner()!==owner)return;
+          if(response.status===409){t.conflict=true;this.notify('Another tab updated this chat. Your copy is kept; export it before refreshing.','warning');return;}
+          if(response.ok||![502,503,504].includes(response.status)||attempt===1)break;
+        }catch(err){
+          if(!this._isNetworkError(err)||attempt===1||this._unloading||(typeof navigator!=='undefined'&&navigator.onLine===false))throw err;
+        }
+        await this._waitRetry(1200);
+      }
+      if(!response||!response.ok)throw Error('Sync failed');
+      const data=await this._readJson(response);if(!data.thread)throw Error('Sync failed');t.revision=data.thread.revision;t.dirty=(t.localVersion||0)!==stamp;this._syncState='saved';this.persist();if(t.dirty)this.queue(id);
     }catch(_){this._syncState='local';}finally{this._saving.delete(lock);window.dispatchEvent(new Event('nyay-threads-updated'));}
   },
   async remove(id){
@@ -105,12 +144,39 @@ const AssistantThreads = {
     const cancel=()=>controller.abort();
     signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
     try{
-      const response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
-      const result=await response.json();if(!response.ok||!result.ok){
-        const error=new Error(result.error||'AI response unavailable. Your messages remain saved.');
-        error.retryAfter=Number(result.retry_after)||0;error.retryable=result.retryable===true;throw error;
+      let response=null,result={};
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+        }catch(err){
+          if(this._isNetworkError(err)&&attempt===0&&!this._unloading&&!signal?.aborted&&!controller.signal.aborted&&(typeof navigator==='undefined'||navigator.onLine!==false)){
+            if(typeof AuthManager!=='undefined')AuthManager.warmBackend?.();
+            await this._waitRetry(1200,controller.signal);
+            continue;
+          }
+          if(this._isNetworkError(err))throw Object.assign(new Error(this._friendlyError(err)),{retryable:true,networkError:true});
+          throw err;
+        }
+        result=await this._readJson(response);
+        if([502,503,504].includes(response.status)&&!result.error&&attempt===0&&!signal?.aborted&&!controller.signal.aborted){
+          await this._waitRetry(1200,controller.signal);
+          continue;
+        }
+        break;
+      }
+      if(!response.ok||!result.ok){
+        const fallback=(response&&[502,503,504].includes(response.status)&&!result.error)
+          ?'The server is waking up. Please wait a moment and retry; your messages remain saved.'
+          :'AI response unavailable. Your messages remain saved.';
+        const error=new Error(result.error||fallback);
+        error.retryAfter=Number(result.retry_after)||0;error.retryable=result.retryable===true||[502,503,504].includes(response.status);throw error;
       }return result;
     }catch(error){if(error.name==='AbortError'&&!signal?.aborted)throw new Error('The AI response took too long. Your hearing and messages remain saved; retry this turn.');throw error;}
     finally{clearTimeout(timeout);signal?.removeEventListener('abort',cancel);}
   }
 };
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('beforeunload',()=>{AssistantThreads._unloading=true;});
+  window.addEventListener('pagehide',()=>{AssistantThreads._unloading=true;});
+  window.addEventListener('pageshow',()=>{AssistantThreads._unloading=false;});
+}

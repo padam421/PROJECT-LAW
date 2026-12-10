@@ -23,6 +23,9 @@ const isProd = String(env.NODE_ENV || '').toLowerCase() === 'production';
 
 const DEFAULT_JWT_SECRET = 'Nyay Setu-dev-secret-change-me';
 
+const appBaseUrl = env.APP_BASE_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${parseInt(env.PORT || '3000', 10)}`;
+const isHttpsBase = /^https:\/\//i.test(appBaseUrl) || env.RENDER === 'true';
+
 const config = {
   env: isProd ? 'production' : 'development',
   isProd,
@@ -36,11 +39,13 @@ const config = {
   bcryptRounds: parseInt(env.BCRYPT_ROUNDS || '10', 10),
   otpBcryptRounds: parseInt(env.OTP_BCRYPT_ROUNDS || '10', 10),
 
-  // Session cookie (HttpOnly + Secure in production) — the JWT never
+  // Session cookie (HttpOnly + Secure when served over HTTPS) — the JWT never
   // needs to touch JavaScript or URLs.
   cookie: {
     name: env.SESSION_COOKIE_NAME || 'lc_session',
-    secure: String(env.COOKIE_SECURE || (isProd ? 'true' : 'false')) === 'true',
+    secure: env.COOKIE_SECURE !== undefined && env.COOKIE_SECURE !== ''
+      ? String(env.COOKIE_SECURE) === 'true'
+      : (isProd && isHttpsBase),
     httpOnly: true,
     sameSite: env.COOKIE_SAMESITE || 'lax',
     maxAgeMs: parseDurationMs(env.JWT_EXPIRES_IN || '30d', 30 * 24 * 60 * 60 * 1000)
@@ -81,7 +86,7 @@ const config = {
     pass: env.SMTP_PASS || '',
     from: env.MAIL_FROM || ''
   },
-  appBaseUrl: env.APP_BASE_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${parseInt(env.PORT || '3000')}`,
+  appBaseUrl,
   resetTokenExpiryMs: 30 * 60 * 1000, // password-reset links
 
   // Platform economics

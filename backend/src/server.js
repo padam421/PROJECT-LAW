@@ -28,6 +28,10 @@ async function main() {
     const { ensureAIServiceRunning } = require('./services/aiSupervisor');
     ensureAIServiceRunning().catch(() => {});
   });
+  // Keep persistent connections alive longer than upstream load balancers (prevents ECONNRESET / Failed to fetch).
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  server.requestTimeout = 240000;
   let stopping = false;
   async function shutdown() {
     if (stopping) return;

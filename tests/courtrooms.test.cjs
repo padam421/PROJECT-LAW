@@ -105,6 +105,33 @@ test('stale speech and caption callbacks cannot advance a switched or stopped he
   sim.stopSimulation();pending();assert.equal(advanced,0);
 });
 
+test('a missing narration start or end callback releases the turn exactly once',()=>{
+  for(const started of [false,true]){
+    const {sim,spoken,timers}=setup();let completed=0;
+    sim._isPlaying=true;sim._isPaused=false;sim._activeSpeakerId='JUDGE';
+    sim._speakText('The court is in session.',1,1,()=>completed++);
+    const utterance=spoken[0];
+    if(started)utterance.onstart();
+    [...timers.values()].at(-1)();
+    utterance.onend();utterance.onerror();
+    assert.equal(completed,0);
+    [...timers.values()].at(-1)();
+    assert.equal(completed,1);
+  }
+});
+
+test('microphone check releases the device and explains the next step',async()=>{
+  const {sim,context,element}=setup();let released=false;
+  context.navigator={mediaDevices:{getUserMedia:async()=>({getTracks:()=>[{stop:()=>{released=true;}}]})}};
+  context.window.SpeechRecognition=function(){};
+  const button={};await sim.checkMicrophone(button);
+  assert.equal(released,true);assert.equal(button.disabled,false);
+  assert.match(element('v3-voice-hint').textContent,/when it is your turn/);
+  context.navigator.mediaDevices.getUserMedia=async()=>{throw Object.assign(new Error(),{name:'NotAllowedError'});};
+  await sim.checkMicrophone(button);
+  assert.match(element('v3-voice-hint').textContent,/browser settings/);
+});
+
 test('private dialogue never enters the external practice speech fallback',()=>{
   const {sim,timers}=setup();let requests=0;sim._isPlaying=true;sim._isPaused=false;sim._activeSpeakerId='DEFENSE';sim._activeLanguage='hi';
   sim._speakPracticePrompt=()=>requests++;
