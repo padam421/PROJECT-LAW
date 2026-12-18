@@ -36,6 +36,21 @@ runtime/
 backend/data/db.json
 artifacts/
 
+# Generated output & local scratch (keep out of history)
+ai-service/test_output.txt
+coverage/
+htmlcov/
+.openai/
+*.tar.gz
+prompt.txt
+task.md
+structure.txt
+
+# Large binaries — use GitHub Releases or Git LFS instead
+# (already-tracked files are unaffected until explicitly untracked)
+*.pptx
+*.glb
+
 # System & IDE files
 .DS_Store
 Thumbs.db

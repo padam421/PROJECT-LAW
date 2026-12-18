@@ -1,253 +1,208 @@
 <div align="center">
 
-# Nyay Setu ⚖️
+# ⚖️ Nyay Setu (LegalConnect)
 
-### AI-assisted legal research, advocate workspaces and virtual court practice
+### AI-assisted legal research, advocate workspaces & virtual courtroom practice
 
-One platform for legal assistance, case preparation and courtroom rehearsal.
+One platform for citizen legal assistance, advocate case preparation, and interactive courtroom rehearsal — built for the Indian legal context.
 
-[![Open Demo](https://img.shields.io/badge/Open_Demo-Nyay_Setu-0f766e?style=for-the-badge)](https://nyay-setu-4aik.onrender.com/)
-[![Source Code](https://img.shields.io/badge/Source_Code-PROJECT--LAW-181717?style=for-the-badge&logo=github)](https://github.com/padam421/PROJECT-LAW)
-[![Documentation](https://img.shields.io/badge/Read_the_Docs-Project_Guides-1d4ed8?style=for-the-badge)](#documentation)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Nyay_Setu-0f766e?style=for-the-badge)](https://nyay-setu-4aik.onrender.com/)
+[![Source](https://img.shields.io/badge/Source-PROJECT--LAW-181717?style=for-the-badge&logo=github)](https://github.com/padam421/PROJECT-LAW)
+[![CI](https://github.com/padam421/PROJECT-LAW/actions/workflows/ci_cd.yml/badge.svg)](https://github.com/padam421/PROJECT-LAW/actions/workflows/ci_cd.yml)
 
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6%2B-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
-![Express](https://img.shields.io/badge/Express-API-000000?logo=express)
+![Express](https://img.shields.io/badge/Express-4-000000?logo=express)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-AI_Service-000000?logo=flask)
 ![MySQL](https://img.shields.io/badge/MySQL-Persistence-4479A1?logo=mysql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Deployment-2496ED?logo=docker&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Render-2496ED?logo=docker&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-[Explore the platform](#explore-the-platform) · [Features](#features) · [Architecture](#architecture) · [Run locally](#run-locally) · [Deployment](#validation-and-deployment) · [Documentation](#documentation)
+**[Live demo](https://nyay-setu-4aik.onrender.com/)** · [Client portal](https://nyay-setu-4aik.onrender.com/frontend/user/index.html) · [Advocate portal](https://nyay-setu-4aik.onrender.com/frontend/lawyer/index.html)
+
+> The hosted demo runs on a free tier and may take a moment to wake after inactivity. AI and email features require working provider credentials/quota.
 
 </div>
 
-## About the project
+> ⚠️ **Legal disclaimer:** Nyay Setu provides AI-generated legal *information* for education and preparation. It is **not legal advice** and does not create a lawyer–client relationship. Verify all output against primary sources and consult a qualified advocate for advice on a real matter. Courtroom sessions are educational simulations.
 
-**Nyay Setu** brings citizen-facing legal assistance, advocate case preparation and interactive courtroom practice into one platform. Users can discuss a legal problem, explore retrieved source passages, find advocates and save their preparation. Advocates can organise client work, research case documents and rehearse submissions in a separate workspace.
+## Table of contents
 
-The application combines a JavaScript frontend, an Express API and a Python AI service. Its hosted profile packages **24,776 NDPS precedent chunks** for SQLite FTS5/BM25 retrieval; the local vector-search profile supports ChromaDB. Gemini generates contextual responses, with separate review and source checks.
+- [About](#about) · [Features](#features) · [Architecture](#architecture) · [Tech stack](#tech-stack)
+- [Run locally](#run-locally) · [Environment variables](#environment-variables) · [API overview](#api-overview)
+- [Repository structure](#repository-structure) · [Testing & deployment](#testing--deployment)
+- [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license) · [Author](#author)
 
-## Explore the platform
+## About
 
-| Destination | Link | What you can explore |
-| --- | --- | --- |
-| Landing website | [Open Nyay Setu](https://nyay-setu-4aik.onrender.com/) | Platform introduction and portal selection |
-| User / Client portal | [Open client workspace](https://nyay-setu-4aik.onrender.com/frontend/user/index.html) | Legal assistant, advocate discovery and court preparation |
-| Lawyer / Advocate portal | [Open advocate workspace](https://nyay-setu-4aik.onrender.com/frontend/lawyer/index.html) | Research, rehearsal, clients and case management |
-| Source repository | [padam421/PROJECT-LAW](https://github.com/padam421/PROJECT-LAW) | Application source and technical documentation |
+**Nyay Setu** brings citizen-facing legal assistance, advocate case preparation, and interactive courtroom practice into one platform. Citizens can discuss a legal problem, explore retrieved source passages, find advocates, and save their preparation. Advocates get a separate workspace to organise client work, research case documents, and rehearse submissions.
 
-The same signed-in account can use both public workspaces. Chats remain scoped to the account and workspace. Professional verification and administrator permissions are managed separately. The hosted demo may take time to wake after inactivity; external AI and email services require working credentials and available quota.
+The hosted profile packages **24,776 NDPS precedent chunks** (see [`data/search/manifest.json`](data/search/manifest.json)) for SQLite FTS5/BM25 retrieval; a local vector-search profile supports ChromaDB. Gemini generates contextual responses, with separate review and source checks. That is a chunk count, not a count of judgments, and the other four configured collections currently have no packaged documents — coverage is therefore partial, not complete or guaranteed current.
 
 ## Features
 
-### Citizen legal assistant
-
-- Context-aware conversations with follow-up questions and retrieved source excerpts.
-- English, Hindi and Hinglish response handling, with language support in courtroom practice controls.
-- Saved chat threads, account-scoped history, JSON export and retry-aware synchronisation.
-- Advocate directory with profile browsing and consultation booking workflows.
-- Court preparation sessions that can be saved and resumed independently of chats.
-
-### Advocate research and case preparation
-
-- Separate research workspace with account-owned case conversations.
-- Case briefs from typed facts and **PDF, DOCX, TXT or CSV** documents.
-- Document extraction with explicit size, page and context limits; scanned documents need OCR.
-- Research covering chronology, issues, provisions, precedent passages, evidence and next steps.
-- Paragraph-level source validation and a separate model review of research responses.
-- Counsel rehearsal for defence or prosecution, including bail, charge, cross-examination and final submissions.
-- Client, case, appointment, payment-record, review and profile management screens.
-
-### Interactive virtual court
-
-- Representative **Supreme Court, High Court and District Court** practice environments.
-- 3D courtroom scenes, animated characters, camera views and quality controls.
-- Bench questions, opposing submissions, witness questioning and cross-examination practice.
-- Manual witness responses and AI assistance within the hearing flow.
-- Pause/resume, saved hearing progress, captions and browser speech support where available.
-
-### Accounts and verification
-
-- Email registration with ownership verification and Google sign-in integration.
-- Password sign-in for verified accounts, password reset and revocable sessions.
-- HttpOnly session cookies, secure cookies in production and server-side access checks.
-- Private workspace storage and protected credential-document routes.
-- Administrator verification desk for reviewing professional profiles and documents.
+| Area | What's implemented |
+|---|---|
+| 🧑‍⚖️ Citizen assistant | Context-aware conversations with follow-ups and retrieved source excerpts; English / Hindi / Hinglish handling; saved, account-scoped chat threads with JSON export |
+| 🔍 Advocate research | Case briefs from typed facts and PDF/DOCX/TXT/CSV documents (with size/page/context limits; scans need OCR); chronology, issues, provisions, precedent passages, evidence and next steps; paragraph-level source validation plus a separate model review |
+| 🎭 Counsel rehearsal | Defence/prosecution rehearsal covering bail, charge, cross-examination, and final submissions |
+| 🏛️ Virtual court | Representative Supreme Court, High Court, and District Court practice environments; 3D scenes, animated characters, camera views; bench questions, opposing submissions, witness questioning; pause/resume, saved progress, captions, browser speech where available |
+| 👥 Directory & booking | Advocate directory with profile browsing and consultation-booking workflows; client, case, appointment, payment-record, review, and profile screens (payment *records* only — no real payment collection is claimed) |
+| 🔐 Accounts & verification | Email registration with OTP ownership verification, Google sign-in, password reset, revocable sessions, HttpOnly cookies (secure in production), server-side access checks, admin verification desk for professional profiles/documents |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Visitor["Citizen / Advocate"] --> Frontend["HTML, CSS and JavaScript portals"]
+    Visitor["Citizen / Advocate"] --> Frontend["HTML, CSS & vanilla JS portals"]
     Admin["Verification reviewer"] --> Frontend
-    Frontend --> API["Node.js + Express API"]
-    API --> Auth["Sessions, access checks and email verification"]
-    API --> State["Accounts, workspaces and saved conversations"]
-    State --> MySQL[("Hosted MySQL-compatible database")]
-    API --> AI["Internal Flask AI service"]
+    Frontend --> API["Node.js 22 + Express API"]
+    API --> Auth["Sessions, access checks, email verification"]
+    API --> State["Accounts, workspaces, saved conversations"]
+    State --> MySQL[("Hosted MySQL-compatible DB")]
+    API --> AI["Internal Flask AI service :5000"]
     AI --> Search["Precedent retrieval"]
     Search --> SQLite[("Hosted: SQLite FTS5 / BM25")]
-    Search --> Chroma[("Local vector profile: ChromaDB")]
-    AI --> Gemini["Gemini generation and review"]
+    Search --> Chroma[("Local profile: ChromaDB")]
+    AI --> Gemini["Gemini generation & review"]
 ```
 
-The hosted Docker image runs Express and the internal Python worker in one service. Express serves the frontend and public API; the AI worker listens internally on port `5000`. Hosted application state and credential uploads use an external MySQL-compatible database. Development can use the file-backed store.
+The hosted Docker image runs Express and the internal Python worker in one service: Express serves the frontend and public API, the AI worker listens internally on port `5000`, and hosted state/credential uploads use an external MySQL-compatible database. Local development can use the file-backed store.
+
+## Tech stack
 
 | Layer | Implementation |
-| --- | --- |
-| Frontend | HTML5, CSS3, vanilla JavaScript, shared components and WebGL courtroom scenes |
-| Backend | Node.js 22, Express, cookie parsing, Helmet and request validation |
-| Authentication | bcrypt password hashing, JWT sessions, email verification and Google identity verification |
-| AI service | Python, Flask, Gemini integration, document extraction and response review |
-| Search | Packaged SQLite FTS5/BM25 index; optional local ChromaDB vector profile |
-| Persistence | Development JSON store; hosted MySQL-compatible state and conversation storage |
-| Email | Resend, Brevo, SendGrid or SMTP, selected through configuration |
-| Deployment | Docker, Gunicorn, Render Blueprint and external database |
-| Validation | Node test runner, Python unittest and GitHub Actions workflows |
-
-## How the main workflows connect
-
-1. **Sign in:** register and verify email ownership, or use configured Google sign-in.
-2. **Choose a workspace:** enter the citizen assistant or advocate research portal.
-3. **Prepare the facts:** describe the problem; advocate research also accepts supported documents.
-4. **Research:** the AI service retrieves relevant passages and generates a reviewed response.
-5. **Practise:** open court preparation or counsel rehearsal using the saved factual context.
-6. **Continue later:** account-scoped chats and hearing sessions retain their separate histories.
-
-## Repository structure
-
-```text
-PROJECT-LAW/
-├── frontend/
-│   ├── user/              Citizen portal, assistant and court preparation
-│   ├── lawyer/            Advocate workspace, research and rehearsal
-│   ├── admin/             Professional verification console
-│   └── shared/            Auth, components, chat storage and courtroom engine
-├── backend/
-│   ├── src/               Express routes, controllers, services and configuration
-│   └── package.json       Backend dependencies and start commands
-├── ai-service/
-│   ├── src/               Flask API, retrieval, conversation and advocate engines
-│   ├── requirements.txt   Local vector-search dependency profile
-│   └── requirements-hosted.txt  Lightweight SQLite dependency profile
-├── data/
-│   ├── search/            Packaged precedent index and checksum manifest
-│   └── legal_sources/     Statutory source snapshot and metadata
-├── database/              MySQL setup and historical schema/migration files
-├── docs/                  Setup, deployment, feature notes and technical guides
-├── scripts/               Launch, search-index export and deployment smoke checks
-├── tests/                 JavaScript and Python regression suites
-├── .github/workflows/     Application CI and security workflow definitions
-├── .env.example           Environment configuration template
-├── Dockerfile             Combined hosted application image
-└── render.yaml            Render deployment Blueprint
-```
+|---|---|
+| Frontend | HTML5, CSS3, vanilla JavaScript, shared components, WebGL/3D courtroom scenes |
+| Backend | Node.js 22, Express 4, Helmet, CORS, compression, Morgan, Multer |
+| Auth | bcryptjs password hashing, JWT sessions, email OTP verification, Google identity verification (`google-auth-library`) |
+| AI service | Python 3.11, Flask, Gemini integration, `pypdf` document extraction, response review |
+| Search | Packaged SQLite FTS5/BM25 index (hosted); optional ChromaDB + sentence-transformers profile (local) |
+| Persistence | Development JSON store; hosted MySQL-compatible state (`mysql2`) |
+| Email | Resend, Brevo, SendGrid, or SMTP (Nodemailer), selected by configuration |
+| Deployment | Docker (Node 22 + Python venv, `tini`), Gunicorn, Render Blueprint, PM2 (`ecosystem.config.js`) for local multi-process runs |
+| Validation | Node test runner (`.cjs` suites), Python `unittest`, GitHub Actions CI + security scan |
 
 ## Run locally
 
-Use **Node.js 22**, **Python 3.11** and npm. The commands below use PowerShell and the packaged SQLite search profile, which does not require downloading embedding models. Cloning requires access to the source repository.
-
-### 1. Install dependencies
+Prerequisites: **Node.js 22**, **Python 3.11**, npm. Commands below use PowerShell and the packaged SQLite profile (no embedding-model download). On macOS/Linux, use `cp .env.example .env`, `python3 -m venv .venv`, and `.venv/bin/python` equivalents.
 
 ```powershell
 git clone https://github.com/padam421/PROJECT-LAW.git
 cd PROJECT-LAW
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }   # preserve an existing .env
 npm --prefix backend ci
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r ai-service/requirements-hosted.txt
 ```
 
-If the repository is already on your machine, start from its root and skip the clone commands. Preserve an existing `.env` file instead of copying over it.
-
-### 2. Configure the environment
-
-Edit the root `.env`. Set `JWT_SECRET` to a strong random value and supply a valid `GEMINI_API_KEY` for AI responses. Configure one email provider and its verified sender for actual verification emails. Development without a mail provider prints verification codes to the server console.
-
-| Variable | Purpose |
-| --- | --- |
-| `JWT_SECRET` | Signs application sessions |
-| `GEMINI_API_KEY` | Enables AI generation and review |
-| `GOOGLE_CLIENT_ID` | Enables Google sign-in for authorised browser origins |
-| `RESEND_API_KEY`, `BREVO_API_KEY` or `SENDGRID_API_KEY` | Choose one HTTPS email provider |
-| `MAIL_FROM` | Verified sender address for transactional email |
-| `AI_SERVICE_URL` | Internal AI endpoint; locally `http://localhost:5000` |
-| `APP_BASE_URL` | Public origin used in email links; locally `http://localhost:3000` |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Verification-desk bootstrap account; explicit password required in production |
-| `STATE_STORE` | Set to `mysql` for durable hosted state |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL` | Hosted MySQL-compatible database configuration |
-
-See [`.env.example`](.env.example) and the [authentication setup guide](docs/AUTH_SETUP.md) for the full configuration reference. Keep real credentials in local environment files or the hosting provider's secret settings.
-
-### 3. Start the AI service
-
-In a terminal at the repository root:
+Edit the root `.env` (see below), then start both services in separate terminals:
 
 ```powershell
+# Terminal 1 — AI service
 $env:RAG_BACKEND = "sqlite"
 .\.venv\Scripts\python.exe ai-service/src/app.py
-```
 
-For the optional ChromaDB profile, install `ai-service/requirements.txt`, provide the local collection data and use `RAG_BACKEND=chroma`. The packaged SQLite index is sufficient for the quick start above.
-
-### 4. Start the web application
-
-In a second terminal at the repository root:
-
-```powershell
+# Terminal 2 — web app (backend/package.json: "start" = node src/server.js, "dev" = nodemon)
 $env:AI_AUTOSTART = "false"
-npm --prefix backend start
+npm --prefix backend start        # or: npm --prefix backend run dev
 ```
 
-Open [the local website](http://localhost:3000/), [client portal](http://localhost:3000/user), [advocate portal](http://localhost:3000/lawyer) or [verification desk](http://localhost:3000/admin). Administrator access requires the configured credentials.
+Open [localhost:3000](http://localhost:3000/) — `/user` (client), `/lawyer` (advocate), `/admin` (verification desk; requires configured admin credentials). For the optional ChromaDB profile, install `ai-service/requirements.txt`, provide the local collection data, and set `RAG_BACKEND=chroma`.
 
-## Validation and deployment
+## Environment variables
 
-From the repository root, run the existing regression suites:
+Names only — copy [`.env.example`](.env.example) to `.env` and fill in your own values. Never commit real credentials.
+
+| Variable | Purpose |
+|---|---|
+| `PORT`, `NODE_ENV` | Web port; `production` enables fail-fast checks + secure cookies |
+| `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_ROUNDS` | Session signing and password hashing |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Verification-desk bootstrap (explicit password required in production) |
+| `SEED_DEMO_DATA`, `DEMO_REGISTRATION_ENABLED` | Demo seeding / demo advocate accounts (keep off in production) |
+| `GEMINI_API_KEY` | AI generation and review |
+| `GOOGLE_CLIENT_ID` | Google sign-in for authorised browser origins |
+| `RESEND_API_KEY` / `BREVO_API_KEY` / `SENDGRID_API_KEY`, `MAIL_FROM` | One HTTPS email provider + verified sender |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP alternative (e.g. Gmail App Password) |
+| `APP_BASE_URL`, `AI_SERVICE_URL`, `AI_AUTOSTART` | Public origin for email links; internal AI endpoint; AI auto-start toggle |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE` | Session-cookie hardening |
+| `STATE_STORE`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL` | `mysql` durable hosted state + database connection |
+| `RAG_BACKEND` | `sqlite` (hosted/quick-start) or `chroma` (local vector profile) |
+
+Without a mail provider, development prints verification codes to the server console. See [`docs/AUTH_SETUP.md`](docs/AUTH_SETUP.md).
+
+## API overview
+
+Express mounts all routes under `/api` (`backend/src/routes/`); the Flask service exposes the AI endpoints internally.
+
+| Group | Endpoints (selected) |
+|---|---|
+| Health | `GET /api/health` · `GET /api/ready` · `GET /api/ai/health` · `GET /api/public-config` |
+| Auth | `POST /api/auth/register-initiate` · `register-complete` · `login` · `google` · `otp/verify` · `forgot-password` · `reset-password` · `GET /api/auth/session` · `POST /api/auth/logout` · device/session management under `/api/auth/devices`, `/api/auth/sessions` |
+| AI | `POST /api/ai/chat` · `POST /api/ai/court` · `POST /api/ai/tts` (Flask also: `/api/ai/advocate/chat`, `/api/ai/advocate/rehearsal`, `/api/ai/advocate/documents`) |
+| Lawyers & consultations | `GET /api/lawyers` · `GET /api/lawyers/:id` · `POST /api/consultations/book` · `PATCH /api/consultations/:id/status` · verification/document routes under `/api/lawyer/…` |
+| Workspace & admin | `GET/PUT /api/state[/:collection]` · `GET /api/notifications` · `GET /api/admin/queue` · `POST /api/admin/decide/:lawyerId` · `GET /api/payments/export.csv` |
+
+## Repository structure
+
+```text
+PROJECT-LAW/
+├── frontend/            # user/ (citizen), lawyer/ (advocate), admin/ (verification), shared/, assets/
+├── backend/             # Express API — src/server.js entry, src/routes|controllers|services|config
+├── ai-service/          # Flask AI — src/app.py entry, retrieval/conversation/advocate engines
+│   ├── requirements.txt         # local ChromaDB/vector profile
+│   └── requirements-hosted.txt  # lightweight SQLite profile (hosted)
+├── data/                # search/ packaged precedent index + manifest, legal_sources/
+├── database/            # MySQL setup, schema/, migrations/, seeders/ (historical + setup)
+├── docs/                # setup, deployment, feature and technical guides
+├── scripts/             # launch helpers, search-index export, deployment smoke check
+├── tests/               # Node (.cjs) + Python regression suites
+├── .github/workflows/   # ci_cd.yml, security_scan.yml, keep_alive.yml
+├── Dockerfile           # combined hosted image (Express + internal AI worker)
+├── render.yaml          # Render Blueprint
+└── .env.example         # environment template (placeholders only)
+```
+
+## Testing & deployment
 
 ```powershell
 node --test tests/*.test.cjs
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
-```
-
-The [application CI workflow](.github/workflows/ci_cd.yml) defines syntax checks, JavaScript/Python regressions, a MySQL persistence check, Docker build and container route checks. Synthetic provider keys in CI do not establish live AI or email availability.
-
-For hosting, follow the [Render deployment guide](docs/render-deployment.md) and use the root [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml). Configure external database, AI, authentication and email settings before deployment.
-
-| Endpoint | Purpose |
-| --- | --- |
-| `/api/health` | Web API liveness |
-| `/api/ready` | Application readiness, including AI and hosted storage connectivity |
-| `/api/ai/health` | AI service status and loaded search counts |
-
-After deployment, the smoke script checks the supplied site:
-
-```powershell
 python scripts/smoke_deployment.py https://nyay-setu-4aik.onrender.com
 ```
+
+CI ([`.github/workflows/ci_cd.yml`](.github/workflows/ci_cd.yml)) runs syntax checks, JS/Python regressions against a MySQL service, a Docker build, and container route checks; [`security_scan.yml`](.github/workflows/security_scan.yml) runs `npm audit` and a committed-secret guard. Synthetic CI keys do not establish live AI/email availability. Hosting: follow [`docs/render-deployment.md`](docs/render-deployment.md) with the root `Dockerfile`/`render.yaml`, configuring the external database, AI, auth, and email settings first.
 
 ## Documentation
 
 | Guide | Contents |
-| --- | --- |
-| [Authentication setup](docs/AUTH_SETUP.md) | Account, session and email configuration |
-| [Deployment guide](docs/render-deployment.md) | Render, external database, environment settings and troubleshooting |
-| [Conversational assistant](docs/conversational-assistant.md) | Conversation context, source review and saved court sessions |
-| [Advocate research workspace](docs/advocate-ndps-workspace.md) | Documents, NDPS research, source audits and counsel rehearsal |
-| [Courtroom environments](docs/courtrooms.md) | 3D rooms, witness flow, camera controls and speech behaviour |
+|---|---|
+| [Authentication setup](docs/AUTH_SETUP.md) | Accounts, sessions, email configuration |
+| [Deployment guide](docs/render-deployment.md) | Render, external database, env settings, troubleshooting |
+| [Conversational assistant](docs/conversational-assistant.md) | Conversation context, source review, saved court sessions |
+| [Advocate research workspace](docs/advocate-ndps-workspace.md) | Documents, NDPS research, source audits, rehearsal |
+| [Courtroom environments](docs/courtrooms.md) | 3D rooms, witness flow, camera and speech behaviour |
 | [Advocate directory](docs/user-lawyer-directory.md) | Directory and consultation workflows |
-| [Technical guide in Hinglish](docs/hackathon-technical-guide-hinglish.md) | Project explanation for demonstrations and presentations |
-| [Code map](docs/hackathon-code-map.md) | Source entry points and historical audit evidence |
-| [Viva questions](docs/hackathon-viva-questions.md) | Architecture and implementation discussion |
-| [API collection](docs/api_collection.json) | Example API requests |
+| [Technical guide (Hinglish)](docs/hackathon-technical-guide-hinglish.md) · [Code map](docs/hackathon-code-map.md) · [Viva questions](docs/hackathon-viva-questions.md) | Demonstration/presentation material |
 
-### Current scope
+## Roadmap
 
-The [packaged search manifest](data/search/manifest.json) contains **24,776 searchable chunks in the NDPS collection**; the other four configured collections have no packaged documents. This is a chunk count, not a count of judgments. Source review reduces unsupported output but does not establish complete or current legal coverage. Courtroom sessions are educational simulations. Real payment collection is not claimed by the advocate payment-record screens.
+- [ ] Populate the remaining precedent collections (writ, murder, UAPA, POCSO) beyond the packaged NDPS corpus
+- [ ] OCR for scanned case documents
+- [ ] Move large presentation/model assets out of the repo (releases or Git LFS) to slim clones
+- [ ] Fill in `docs/api_collection.json` with example requests
 
-## Project feedback
+## Contributing
 
-Report reproducible bugs or suggest improvements through [PROJECT-LAW issues](https://github.com/padam421/PROJECT-LAW/issues). Include the affected portal, steps to reproduce and expected behaviour. Use synthetic examples when sharing case information or documents.
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please use synthetic examples only; never paste real case details, documents, or credentials. For security issues, see [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
-Created by **[Padam Kishore](https://github.com/padam421)**.
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+## Author
+
+**Padam Kishore** — B.Tech CSE (AI & ML), Sir Padampat Singhania University, Udaipur.
+
+[GitHub](https://github.com/padam421) · [LinkedIn](https://www.linkedin.com/in/padam-kishore-031b8b377/)

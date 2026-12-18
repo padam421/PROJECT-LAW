@@ -1,36 +1,53 @@
 # Nyay Setu — AI Service
 
-Python microservice reserved for the client-facing AI features:
-legal-assistant chat, lawyer matching and the virtual court simulator.
+Python/Flask microservice behind Nyay Setu's AI features: citizen legal
+assistant, advocate research and counsel rehearsal, virtual-court turns,
+document extraction, and text-to-speech. It is called by the Express
+backend (`AI_SERVICE_URL`, internal port `5000` in the hosted image) and
+is not exposed publicly.
 
-## Current status (honest)
+> This file replaces an earlier "skeleton/placeholder" description that no
+> longer matches `src/` (conversation, advocate, court-review, and RAG
+> engines are implemented). Verify module-level claims against the code
+> before relying on them.
 
-| Module | State |
-|---|---|
-| `src/app.py` | Flask skeleton — placeholder routes only |
-| `src/inference/*` | Empty placeholders, not implemented |
-| `src/nlp/*` | Empty placeholders, not implemented |
-| `src/training/*` | Empty placeholders, not implemented |
+## Entry point & routes (`src/app.py`)
 
-**No model training, inference or RAG is implemented yet.** The
-lawyer-side platform does **not** depend on this service: all "AI case
-insights" shown in the advocate portal are transparent rule-based
-heuristics computed inside the frontend (`case_analysis.js`,
-`dashboard.js`) and are labelled as preliminary in the UI.
+| Route | Method | Purpose |
+|---|---|---|
+| `/api/ai/health` | GET | Service status and loaded search counts |
+| `/api/ai/chat` | POST | Citizen legal-assistant conversation |
+| `/api/ai/court` | POST | Virtual-court simulation turns |
+| `/api/ai/advocate/chat` | POST | Advocate research conversation |
+| `/api/ai/advocate/rehearsal` | POST | Counsel rehearsal |
+| `/api/ai/advocate/documents` | POST | Case-document extraction/research |
+| `/api/ai/tts` | GET, POST | Text-to-speech |
 
-## Planned contract
+Key modules: `src/conversation_engine.py`, `src/advocate_engine.py`,
+`src/court_review.py`, `src/rag_engine.py`, `src/portable_search.py`
+(SQLite FTS5/BM25), `src/response_language.py`, plus ingestion helpers
+(`src/ingest_legal_data.py`, `src/ingest_supreme_court.py`).
 
-- `POST /api/ai/chat` — legal assistant conversation
-- `POST /api/ai/court` — virtual court simulation turns
-- `POST /api/ai/match` — lawyer matching for client intake
+## Retrieval profiles
 
-The backend integration point is `AI_SERVICE_URL` in `.env`.
+- **Hosted / quick start:** `RAG_BACKEND=sqlite` with
+  `requirements-hosted.txt` (Flask, flask-cors, Gunicorn, pypdf) and the
+  packaged index in `../data/search/` (24,776 NDPS chunks; see
+  `manifest.json`).
+- **Local vector profile:** `RAG_BACKEND=chroma` with `requirements.txt`
+  (ChromaDB, sentence-transformers, torch, …) and local collection data.
 
 ## Run
 
-```bash
-pip install -r requirements.txt
-python src/app.py   # serves on :5000
+From the repository root, with the root `.env` configured
+(`GEMINI_API_KEY` required for generation):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r ai-service/requirements-hosted.txt
+$env:RAG_BACKEND = "sqlite"
+.\.venv\Scripts\python.exe ai-service/src/app.py   # serves on :5000
 ```
 
-`pytest.ini` is ready for when tests are added.
+Regression tests live in the repo-root `tests/` folder
+(`python -m unittest discover -s tests -p "test_*.py"`); `pytest.ini`
+here points at a local `tests/` folder that does not currently exist.
